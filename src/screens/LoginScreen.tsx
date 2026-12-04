@@ -3,6 +3,7 @@ import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { ScreenBackground } from '../components/ScreenBackground';
 import { WiiPanel } from '../components/WiiPanel';
@@ -13,6 +14,9 @@ import { useApp } from '../state/AppContext';
 import { captureError } from '../services/telemetry';
 import { RootStackParamList } from '../navigation/types';
 import {
+  appleSignUpField,
+  isAppleSignInAvailable,
+  signInWithApple,
   GOOGLE_ANDROID_CLIENT_ID,
   GOOGLE_IOS_CLIENT_ID,
   GOOGLE_WEB_CLIENT_ID,
@@ -87,11 +91,13 @@ export function LoginScreen({ navigation }: Props) {
               <WiiPanel padding={spacing.lg} style={styles.authPanel}>
                 <Text style={styles.authTitle}>Choose your seat</Text>
                 <Text style={styles.authCopy}>
-                  Sign in with Google to keep your Pal, chips, and friends on every device, or jump
+                  Sign in with Apple or Google to keep your Pal, chips, and friends on every device, or jump
                   in as a guest on this one.
                 </Text>
 
                 <View style={styles.buttonStack}>
+                  <AppleSignInButton onError={setError} />
+
                   {isGoogleSignInConfigured(Platform.OS) ? (
                     <SignInBoundary>
                       <GoogleSignInButton onError={setError} />
@@ -262,6 +268,69 @@ function GoogleSignInButton({ onError }: { onError: (message: string | null) => 
   );
 }
 
+/**
+ * Apple's own button, drawn by the system, so it follows Apple's design rules
+ * and the review guideline that asks for it. Renders nothing where the sheet
+ * is unavailable (Android, web, or an iOS device without it).
+ */
+function AppleSignInButton({ onError }: { onError: (message: string | null) => void }) {
+  const { login } = useApp();
+  const [available, setAvailable] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    isAppleSignInAvailable(Platform.OS).then((ok) => {
+      if (active) setAvailable(ok);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!available) return null;
+
+  const start = async () => {
+    if (busy) return;
+    onError(null);
+    setBusy(true);
+    try {
+      const result = await signInWithApple();
+      if (!result.ok) {
+        if (!result.cancelled) onError(result.reason);
+        return;
+      }
+      const { name } = appleSignUpField(result.identity);
+      const options = {
+        accountKey: result.identity.uid,
+        adoptCurrent: result.identity.linked,
+        name,
+      };
+      const loggedIn = await login('apple', options);
+      if (!loggedIn.ok) {
+        const bare = await login('apple', { ...options, name: undefined });
+        if (!bare.ok) onError(bare.reason || 'Could not finish signing in.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={busy ? styles.appleBusy : undefined} pointerEvents={busy ? 'none' : 'auto'}>
+      <AppleAuthentication.AppleAuthenticationButton
+        buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+        buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+        cornerRadius={25}
+        style={styles.appleButton}
+        onPress={() => {
+          start().catch(() => onError('Could not finish signing in.'));
+        }}
+      />
+    </View>
+  );
+}
+
 function GoogleGlyph() {
   return (
     <View style={[styles.authGlyph, styles.authGlyphGold]}>
@@ -279,6 +348,8 @@ function AuthGlyph({ label }: { label: string }) {
 }
 
 const styles = StyleSheet.create({
+  appleButton: { width: '100%', height: 50 },
+  appleBusy: { opacity: 0.6 },
   root: {
     flex: 1,
   },

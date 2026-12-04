@@ -20,7 +20,8 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CFBundleDisplayName": "LocalPoker"
-      }
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.mike0264.localpoker",
@@ -66,7 +67,8 @@
           "icon": "./assets/android-icon-monochrome.png",
           "color": "#E9F1F6"
         }
-      ]
+      ],
+      "expo-apple-authentication"
     ],
     "extra": {
       "eas": {

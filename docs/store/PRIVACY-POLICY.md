@@ -27,7 +27,7 @@ The current app stores the following data in local device storage so the game ca
 
 - Age verification flag (`@pokerpals/ageVerified`).
 - Local profile: random app profile ID, display name, Pal/avatar configuration, play-money coins, and XP.
-- Local login state: the sign-in provider label (guest or Google) and the handle you were given or claimed.
+- Local login state: the sign-in provider label (guest, Apple or Google) and the handle you were given or claimed.
 - Local game stats, settings, friends list, saved game snapshot, and cosmetics owned/equipped with play-money coins.
 
 This local data stays on the device unless a feature below sends a subset of it to a service. Deleting the app or clearing app storage generally removes it.
@@ -36,7 +36,7 @@ This local data stays on the device unless a feature below sends a subset of it 
 
 When Firebase is configured and anonymous sign-in is enabled, LocalPoker attempts to create or use an anonymous Firebase Authentication UID. This UID is used to secure online room rules.
 
-If you choose **Sign in with Google**, LocalPoker asks Google to confirm who you are and passes the resulting token to Firebase Authentication. Firebase then stores your Google account's email address and display name against your UID, so the same account, handle and friends follow you to a new device. We use the email address only to identify the account and to suggest a starting handle; we never publish it to other players and never write it to the game database. You can play entirely as a guest instead, in which case no email address is involved. You can sign out at any time from Settings, and deleting your account removes the Firebase user along with the data listed below.
+If you choose **Sign in with Google**, LocalPoker asks Google to confirm who you are and passes the resulting token to Firebase Authentication. Firebase then stores your Google account's email address and display name against your UID, so the same account, handle and friends follow you to a new device. We use the email address only to identify the account and to suggest a starting handle; we never publish it to other players and never write it to the game database. If you choose **Sign in with Apple**, Apple confirms who you are and passes a token to Firebase Authentication, which stores the email address Apple gives us (your own, or a private relay address if you chose Hide My Email) and, the first time only, the first name you shared; the first name is only used to suggest a starting handle. You can play entirely as a guest instead, in which case no email address is involved. You can sign out at any time from Settings, and deleting your account removes the Firebase user along with the data listed below.
 
 When a user creates, joins, or plays in an online room, the app can send room and gameplay data to Firebase Realtime Database, including:
 

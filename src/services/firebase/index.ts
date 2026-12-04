@@ -11,6 +11,8 @@ export {
   signInWithGoogleIdToken,
 } from './googleAuth';
 export type { GoogleIdentity, GoogleSignInResult } from './googleAuth';
+export { appleSignUpField, isAppleSignInAvailable, signInWithApple } from './appleAuth';
+export type { AppleIdentity, AppleSignInResult } from './appleAuth';
 export {
   acceptFriendRequest,
   blockUser,
