@@ -77,6 +77,9 @@ export type RoomState = {
   shown?: Record<string, true>;
   exposed?: Record<string, RoomHoleCardExposure>;
   runVotes?: Record<string, RoomRunVote>;
+  // Keyed by the requesting player, then by each voter. The host tallies
+  // these to decide whether a sized rebuy is let back in.
+  rebuyVotes?: Record<string, Record<string, RoomRebuyVote>>;
   endedReason?: string;
   endedAt?: number;
   /**
@@ -99,6 +102,15 @@ export type RoomAction = {
 
 export type RoomRebuyRequest = {
   playerId: string;
+  /** The chips the guest asked for. The host clamps this to the table ceiling;
+   *  absent means "restore the configured starting stack" (older clients). */
+  amount?: number;
+  ts: number;
+};
+
+/** One seat's answer on another player's pending rebuy. */
+export type RoomRebuyVote = {
+  approve: boolean;
   ts: number;
 };
 

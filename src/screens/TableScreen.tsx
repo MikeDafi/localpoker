@@ -3229,6 +3229,11 @@ export function TableScreen({ navigation, route }: Props) {
         players: currentState.players,
         playerId: request.playerId,
         startingStack: currentState.config.startingStack,
+        // The guest's proposed chips, clamped to the table ceiling inside
+        // applyRebuyRequest. Undefined (an unsized request) restores the
+        // starting stack exactly as before.
+        requestedAmount: request.amount,
+        bigBlind: currentState.config.bigBlind,
         windowOpen: currentState.street === 'showdown' && !canDealHand(currentState.players),
         openedAt: rebuyOpenedAt,
         now: Date.now(),

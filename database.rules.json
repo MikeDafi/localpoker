@@ -328,8 +328,9 @@
           "rebuys": {
             "$playerId": {
               ".write": "auth != null && ((auth.uid === $playerId && root.child('localpoker').child('rooms').child($code).child('players').child(auth.uid).exists()) || (root.child('localpoker').child('rooms').child($code).child('hostId').val() === auth.uid && !newData.exists()))",
-              ".validate": "!newData.exists() || (newData.hasChildren(['playerId','ts']) && newData.child('playerId').val() === auth.uid && newData.child('ts').isNumber())",
+              ".validate": "!newData.exists() || (newData.hasChildren(['playerId','ts']) && newData.child('playerId').val() === auth.uid && newData.child('ts').isNumber() && (!newData.child('amount').exists() || (newData.child('amount').isNumber() && newData.child('amount').val() > 0)))",
               "playerId": { ".validate": "newData.isString() && newData.val() === $playerId" },
+              "amount": { ".validate": "newData.isNumber() && newData.val() > 0" },
               "ts": { ".validate": "newData.isNumber()" },
               "$other": { ".validate": false }
             }
@@ -341,6 +342,18 @@
               "choice": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 4" },
               "ts": { ".validate": "newData.isNumber()" },
               "$other": { ".validate": false }
+            }
+          },
+          "rebuyVotes": {
+            "$requesterId": {
+              ".write": "auth != null && root.child('localpoker').child('rooms').child($code).child('hostId').val() === auth.uid && !newData.exists()",
+              "$voterId": {
+                ".write": "auth != null && auth.uid === $voterId && root.child('localpoker').child('rooms').child($code).child('players').child(auth.uid).exists()",
+                ".validate": "!newData.exists() || (newData.hasChildren(['approve','ts']) && newData.child('approve').isBoolean() && newData.child('ts').isNumber())",
+                "approve": { ".validate": "newData.isBoolean()" },
+                "ts": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
+              }
             }
           },
           "emotes": {

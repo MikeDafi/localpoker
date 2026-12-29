@@ -225,7 +225,9 @@ describe('eviction', () => {
 describe('applyRebuyRequest', () => {
   const now = 5_000;
 
-  it('restores a busted player to the host starting stack', () => {
+  it('restores a busted player to the host starting stack by default', () => {
+    // No requested amount: the unsized path restores the configured stack, the
+    // same behaviour the table had before sized rebuys.
     const result = applyRebuyRequest({
       players: [seat('alice', 500), seat('bob', 0)],
       playerId: 'bob',
@@ -239,6 +241,59 @@ describe('applyRebuyRequest', () => {
     if (result.status !== 'applied') throw new Error('expected rebuy to apply');
     expect(result.chips).toBe(1500);
     expect(result.players.find((p) => p.id === 'bob')?.chips).toBe(1500);
+  });
+
+  it('clamps a requested amount down to the biggest live stack', () => {
+    // The leader only has 500, so a busted player cannot buy back deeper even
+    // though they asked for 1400.
+    const result = applyRebuyRequest({
+      players: [seat('alice', 500), seat('bob', 0)],
+      playerId: 'bob',
+      startingStack: 1500,
+      requestedAmount: 1400,
+      bigBlind: 20,
+      windowOpen: true,
+      openedAt: now,
+      now: now + 1000,
+    });
+
+    if (result.status !== 'applied') throw new Error('expected rebuy to apply');
+    expect(result.chips).toBe(500);
+  });
+
+  it('honours an in-range requested amount and floors it at one big blind', () => {
+    const small = applyRebuyRequest({
+      players: [seat('alice', 1500), seat('bob', 0)],
+      playerId: 'bob', startingStack: 1500, requestedAmount: 400, bigBlind: 20,
+      windowOpen: true, openedAt: now, now: now + 1000,
+    });
+    if (small.status !== 'applied') throw new Error('expected rebuy to apply');
+    expect(small.chips).toBe(400);
+
+    const floored = applyRebuyRequest({
+      players: [seat('alice', 1500), seat('bob', 0)],
+      playerId: 'bob', startingStack: 1500, requestedAmount: 1, bigBlind: 20,
+      windowOpen: true, openedAt: now, now: now + 1000,
+    });
+    if (floored.status !== 'applied') throw new Error('expected rebuy to apply');
+    expect(floored.chips).toBe(20);
+  });
+
+  it('falls back to the starting stack as the ceiling when the table is busted', () => {
+    // Heads-up and both busted on the same hand: no live stack to match, so the
+    // configured starting stack stands in and caps a greedy request.
+    const result = applyRebuyRequest({
+      players: [seat('alice', 0), seat('bob', 0)],
+      playerId: 'bob',
+      startingStack: 1200,
+      requestedAmount: 99999,
+      bigBlind: 20,
+      windowOpen: true,
+      openedAt: now,
+      now: now + 1000,
+    });
+    if (result.status !== 'applied') throw new Error('expected rebuy to apply');
+    expect(result.chips).toBe(1200);
   });
 
   it('clears sitting out when the rebuy is accepted', () => {

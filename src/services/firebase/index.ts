@@ -43,6 +43,8 @@ export type {
 export {
   createRoom,
   clearRebuyRequest,
+  castRebuyVote,
+  clearRebuyVotes,
   endRoom,
   HOST_DISCONNECTED_REASON,
   HOST_LEFT_REASON,

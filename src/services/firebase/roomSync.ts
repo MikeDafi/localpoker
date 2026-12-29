@@ -16,7 +16,7 @@ import { getDb, isFirebaseConfigured } from './config';
 import { updateRoot } from './rootUpdate';
 import { ensureSignedIn } from './auth';
 import { sendPush } from './push';
-import type { RoomAction, RoomPlayer, RoomPrivateView, RoomRebuyRequest, RoomRunVote, RoomState, RoomStatus, RoomSummary, RoomVisibility } from './types';
+import type { RoomAction, RoomPlayer, RoomPrivateView, RoomRebuyRequest, RoomRebuyVote, RoomRunVote, RoomState, RoomStatus, RoomSummary, RoomVisibility } from './types';
 import { captureError } from '../telemetry';
 import { DEFAULT_GAME_SETTINGS, normalizeSettings, type GameSettings } from '../../game/settings';
 import { blindsForMode, isTournamentMode, tournamentLevelForMode } from '../../game/gameMode';
@@ -92,6 +92,8 @@ const actionsPath = (code: string): string => `${roomPath(code)}/actions`;
 const actionSeqPath = (code: string): string => `${roomPath(code)}/actionSeq`;
 const rebuysPath = (code: string): string => `${roomPath(code)}/rebuys`;
 const rebuyPath = (code: string, playerId: string): string => `${rebuysPath(code)}/${playerId}`;
+const rebuyVotesPath = (code: string, requesterId: string): string => `${roomPath(code)}/rebuyVotes/${requesterId}`;
+const rebuyVotePath = (code: string, requesterId: string, voterId: string): string => `${rebuyVotesPath(code, requesterId)}/${voterId}`;
 const runVotePath = (code: string, playerId: string): string => `${roomPath(code)}/runVotes/${playerId}`;
 const viewPath = (code: string, playerId: string): string => `localpoker/views/${code}/${playerId}`;
 const emotePath = (code: string, playerId: string): string => `${roomPath(code)}/emotes/${playerId}`;
@@ -150,10 +152,15 @@ const toDbAction = (action: RoomAction, seq: number): RoomAction => ({
   ts: Number.isFinite(action.ts) && action.ts > 0 ? action.ts : (serverTimestamp() as unknown as number),
 });
 
-const toDbRebuyRequest = (playerId: string): RoomRebuyRequest => ({
-  playerId,
-  ts: Date.now(),
-});
+const toDbRebuyRequest = (playerId: string, amount?: number): RoomRebuyRequest => {
+  const request: RoomRebuyRequest = { playerId, ts: Date.now() };
+  // Only attach a finite, positive proposal; the host still clamps it, and an
+  // absent amount keeps the old "restore the starting stack" behaviour.
+  if (typeof amount === 'number' && Number.isFinite(amount) && amount > 0) {
+    request.amount = Math.floor(amount);
+  }
+  return request;
+};
 
 const toDbRunVote = (choice: 1 | 2 | 3 | 4): RoomRunVote => ({
   choice,
@@ -279,8 +286,11 @@ const isRoomRebuyRequest = (playerId: string, value: unknown): value is RoomRebu
   }
 
   const request = value as Partial<RoomRebuyRequest>;
+  const amountOk = request.amount === undefined
+    || (typeof request.amount === 'number' && Number.isFinite(request.amount) && request.amount > 0);
   return (
     request.playerId === playerId &&
+    amountOk &&
     typeof request.ts === 'number' &&
     Number.isFinite(request.ts) &&
     request.ts > 0
@@ -2235,7 +2245,7 @@ export const voteRunItTwice = async (code: string, choice: 1 | 2 | 3 | 4): Promi
  * amount on purpose: the host derives that from its table config when it
  * handles the request.
  */
-export const requestRebuy = async (code: string): Promise<RebuyRequestResult> => {
+export const requestRebuy = async (code: string, amount?: number): Promise<RebuyRequestResult> => {
   const db = getConfiguredDb();
   const roomCode = cleanKey(code);
   if (!db || !roomCode) return unavailableResult();
@@ -2243,7 +2253,7 @@ export const requestRebuy = async (code: string): Promise<RebuyRequestResult> =>
   const playerId = await authedPlayerId();
   if (!playerId) return notSignedInResult();
 
-  const request = toDbRebuyRequest(playerId);
+  const request = toDbRebuyRequest(playerId, amount);
   try {
     await set(ref(db, rebuyPath(roomCode, playerId)), request);
     return { ok: true, request };
@@ -2265,6 +2275,45 @@ export const clearRebuyRequest = async (code: string, playerId: string): Promise
     await set(ref(db, rebuyPath(roomCode, cleanPlayerId)), null);
   } catch (error) {
     reportFirebaseError('clear-rebuy-request', error);
+  }
+};
+
+/**
+ * Cast this seat's approve/deny on another player's pending rebuy.
+ *
+ * Written under the requester's node keyed by the voter, so each player owns
+ * only their own answer. The host tallies these; a single approval carries it.
+ */
+export const castRebuyVote = async (code: string, requesterId: string, approve: boolean): Promise<Result> => {
+  const db = getConfiguredDb();
+  const roomCode = cleanKey(code);
+  const cleanRequesterId = cleanKey(requesterId);
+  if (!db || !roomCode || !cleanRequesterId) return unavailableResult();
+
+  const voterId = await authedPlayerId();
+  if (!voterId) return notSignedInResult();
+
+  try {
+    const vote: RoomRebuyVote = { approve, ts: Date.now() };
+    await set(ref(db, rebuyVotePath(roomCode, cleanRequesterId, voterId)), vote);
+    return { ok: true };
+  } catch (error) {
+    reportFirebaseError('cast-rebuy-vote', error);
+    return { ok: false, reason: getErrorMessage(error) };
+  }
+};
+
+/** Clears every vote on a requester's rebuy once the host has settled it. */
+export const clearRebuyVotes = async (code: string, requesterId: string): Promise<void> => {
+  const db = getConfiguredDb();
+  const roomCode = cleanKey(code);
+  const cleanRequesterId = cleanKey(requesterId);
+  if (!db || !roomCode || !cleanRequesterId) return;
+
+  try {
+    await set(ref(db, rebuyVotesPath(roomCode, cleanRequesterId)), null);
+  } catch (error) {
+    reportFirebaseError('clear-rebuy-votes', error);
   }
 };
 
