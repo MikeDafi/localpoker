@@ -48,7 +48,13 @@ jobs:
         # Errors fail the build. The React Compiler rules are configured as
         # warnings in eslint.config.js (see the rationale there), so they show
         # up in the log without blocking.
-        run: npx eslint . --max-warnings 60
+        #
+        # The budget re-baselines above those deliberately-accepted compiler
+        # warnings, whose count grew when eslint-plugin-react-hooks moved to 7.x.
+        # It is a tight ratchet, not headroom: a genuinely new warning (an unused
+        # var, a bad import) still trips it. The dozen non-compiler warnings left
+        # are real debt; clearing them is how this number comes back down.
+        run: npx eslint . --max-warnings 90
       - name: Firebase security rules tests
         shell: bash
         run: |

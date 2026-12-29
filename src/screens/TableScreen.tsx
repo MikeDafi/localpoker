@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenBackground } from '../components/ScreenBackground';
 import { useTableCoach } from '../components/TableCoach';
 import { tutorialBotDecision } from '../game/tutorial';
+import { allInEquity } from '../game/allInEquity';
 import { ShowdownReveal } from '../components/ShowdownReveal';
 import { CARD_ASPECT, feltWidthAt, fitBoardCard, layoutRevealHands, lostAtShowdown, selectShowdownHands, showdownRowOptions } from '../game/showdownLayout';
 import { SEAT_GAP, podWidthForOneArc, seatRingBottom, seatRingSlot } from '../game/seatRing';
@@ -214,7 +215,7 @@ interface RenderedChipFlight {
 
 export function TableScreen({ navigation, route }: Props) {
   const app = useApp();
-  const { profile, recordHand, savedGame, saveGame, clearSavedGame, reportUser, blockUser, isBlocked, opponentHistory, absorbObservedTable, cosmetics, updateSettings } = app;
+  const { profile, recordHand, savedGame, saveGame, clearSavedGame, reportUser, blockUser, isBlocked, absorbObservedTable, cosmetics, updateSettings } = app;
   const { width, height: winH } = useWindowDimensions();
 
   /**
@@ -948,6 +949,24 @@ export function TableScreen({ navigation, route }: Props) {
   const shownBoard = useMemo(
     () => (showingRunout ? felt.board : felt.board.slice(0, revealedBoard)),
     [showingRunout, felt.board, revealedBoard],
+  );
+
+  /*
+   * All-in win% per seat, against the cards shown so far.
+   *
+   * Computed on every client from the same public, tabled hole cards and the
+   * same revealed board, so no sync is needed: the engine collapses an all-in
+   * to showdown at once, so there is no sequence of partial states to publish,
+   * only this reveal to measure against. It must stay on through the single
+   * board runout, because that reveal is what the numbers tighten against as
+   * each card lands, so it is gated on the run count, not on showingRunout:
+   * only a run-it-twice runout (two boards) is skipped, its multiple boards
+   * needing their own handling. allInEquity self-gates to undefined off an
+   * all-in, so this is a no-op in ordinary play. See src/game/allInEquity.ts.
+   */
+  const winOdds = useMemo(
+    () => (runCount > 1 ? undefined : allInEquity(state, shownBoard)),
+    [state, shownBoard, runCount],
   );
 
   /*
@@ -2937,7 +2956,12 @@ export function TableScreen({ navigation, route }: Props) {
     : humanEliminated ? 'Out of tournament'
       : humanWon ? '🎉 You win!'
         : remainingAtEnd === 1 && !human.folded ? 'You take it!' : null;
-  const lowChips = !tournament && human.chips < state.config.bigBlind * 5;
+  // Rebuy is a bust-out recovery, not a top-up: it is offered only once chips
+  // are actually gone. A player still holding a short stack (under 5 big blinds)
+  // used to get the same button, which let them refill without busting. Topping
+  // up a live short stack stays on the separate `canTopUp` path; this one is
+  // zero only.
+  const bustedOut = !tournament && human.chips <= 0;
 
   /*
    * Waiting on a rebuy, with a clock on it.
@@ -4046,6 +4070,7 @@ export function TableScreen({ navigation, route }: Props) {
                 handOff={showdownHands.some((h) => h.playerId === p.id)}
                 avatarSize={seatAvatar}
                 podWidth={SEAT_W}
+                winPct={winOdds ? winOdds[p.id] ?? null : null}
                 won={verdictShown && !multiRunVerdict && felt.winners.some((w) => w.playerId === p.id && w.amount > 0)}
                 lost={seatLost(p)}
                 reaction={reactionFor(p.id)}
@@ -4068,6 +4093,7 @@ export function TableScreen({ navigation, route }: Props) {
               player={{ ...visiblePlayer(human), currentBet: seatBet(human, false).amount }}
               pal={pals[human.id] ?? profile.pal}
               isHuman
+              winPct={winOdds ? winOdds[human.id] ?? null : null}
               isCurrent={isHumanTurn}
               isDealer={dealerId === human.id}
               showBet={!handOver || !!closingBets?.[human.id]}
@@ -4394,7 +4420,7 @@ export function TableScreen({ navigation, route }: Props) {
             {rebuyMessage && !mustRebuy && (
               <Text style={styles.rebuyNotice}>{rebuyMessage}</Text>
             )}
-            {((lowChips && resultShown) || mustRebuy) && (
+            {((bustedOut && resultShown) || mustRebuy) && (
               <View style={{ marginTop: spacing.sm }}>
                 <WiiButton
                   label={mustRebuy && rebuyState.phase === 'waiting'
@@ -4619,7 +4645,11 @@ export function TableScreen({ navigation, route }: Props) {
         opponents={opponents.map((p) => ({ id: p.id, name: visiblePlayer(p).name, pal: pals[p.id] ?? palFromSeed(p.id) }))}
         youPal={pals[human.id] ?? profile.pal}
         observed={observed}
-        history={opponentHistory}
+        // Scope the "You" tab to this sitting, the same window the opponent
+        // tabs default to. Without it, your own numbers were lifetime while
+        // everyone else's were this game, which read as the app disagreeing
+        // with itself. Same id `recordHand` tags each hand with.
+        currentGameId={`${roomCode ?? 'bots'}:${String(seed)}`}
       />
 
       <TableMenu
@@ -4635,7 +4665,6 @@ export function TableScreen({ navigation, route }: Props) {
          * the timer. Not offered in the tutorial, whose steps drive the
          * designer themselves.
          */
-        onEditPal={tutorial ? undefined : () => { setMenuOpen(false); navigation.push('PalDesigner'); }}
         topUpTo={canTopUp && !tutorial ? settings.startingStack : undefined}
         onTopUp={topUp}
         roomCode={roomCode}
@@ -4692,7 +4721,6 @@ function TableMenu({
   pendingKeys,
   ownedCosmeticIds,
   onChange,
-  onEditPal,
   topUpTo,
   onTopUp,
 }: {
@@ -4705,8 +4733,6 @@ function TableMenu({
   pendingKeys: readonly string[];
   ownedCosmeticIds: readonly string[];
   onChange: (patch: Partial<GameSettings>) => void;
-  /** Opens the Pal designer over the table. Absent where it should not be offered. */
-  onEditPal?: () => void;
   /** The stack a cash-game top-up restores, when one is on offer. */
   topUpTo?: number;
   onTopUp?: () => void;
@@ -4789,22 +4815,11 @@ function TableMenu({
           ) : null}
 
           {/*
-            * Your own Pal, for everyone at the table and in every mode. It is
-            * yours rather than the table's, so it is not a host control.
+            * Editing your Pal is reached by tapping your own seat (the hero
+            * seat opens the Profile screen, which has the designer). It used to
+            * also sit here as a menu row, which was a second door to the same
+            * place; removed so the profile picture is the one way in.
             */}
-          {onEditPal ? (
-            <Pressable
-              style={styles.menuRow}
-              onPress={onEditPal}
-              accessibilityRole="button"
-              accessibilityLabel="Edit Pal"
-              accessibilityHint="Opens the Pal designer. Saving brings you back to this table."
-            >
-              <Text style={styles.menuRowLabel}>Edit Pal</Text>
-              <MenuValue text="Open" />
-            </Pressable>
-          ) : null}
-
           {topUpTo && onTopUp ? (
             <Pressable
               style={styles.menuRow}

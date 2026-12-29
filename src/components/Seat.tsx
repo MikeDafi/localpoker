@@ -36,6 +36,12 @@ export interface SeatProps {
   lost?: boolean;
   reaction?: PalExpression;
   idleMotion?: boolean;
+  /**
+   * This seat's chance to win the pot right now, 0..1, or null for no badge.
+   * Set only during an all-in showdown, where every live hand is face up and
+   * the board is running out, so the figure is the same on every device.
+   */
+  winPct?: number | null;
   /** Compact vertical pod (avatar over a small name tag), used for opponents. */
   compact?: boolean;
   /** A reaction the player is currently "saying" (shown as a bubble). */
@@ -129,7 +135,7 @@ const EXPOSED_CARD_SCALE = 2.5;
 /** A compact pod's width when the rail has room for it. */
 const COMPACT_POD_W = 84;
 
-function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shownCards, displayCards, won, lost, reaction, idleMotion = true, compact = false, emote = null, dealKey, dealFrom, dealDelay = 0, dealStep = 400, dealAnimate = true, showBet = true, called = false, handOff = false, back, cardsLeft = false, avatarSize = 42, podWidth = COMPACT_POD_W }: SeatProps) {
+function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shownCards, displayCards, won, lost, reaction, idleMotion = true, compact = false, emote = null, dealKey, dealFrom, dealDelay = 0, dealStep = 400, dealAnimate = true, showBet = true, called = false, handOff = false, back, cardsLeft = false, avatarSize = 42, podWidth = COMPACT_POD_W, winPct = null }: SeatProps) {
   const dimmed = player.folded || player.sittingOut;
   const pulse = useSharedValue(0);
 
@@ -218,6 +224,8 @@ function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shown
    */
   const motionReplayKey = useMemo(() => Date.now(), [emote]);
   const palReaction = won ? 'happy' : lost ? 'sad' : reaction;
+  // The win% badge, present only when a figure was passed (an all-in showdown).
+  const winBadge = typeof winPct === 'number' ? `${Math.round(winPct * 100)}%` : null;
   const renderPal = (size: number) => (
     motionEmote
       ? <PalMotion config={pal} motionId={motionEmote.value} size={size} replayKey={motionReplayKey} />
@@ -250,6 +258,9 @@ function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shown
       <View style={[styles.cWrap, { width: wrapW }]}>
         {emote && <EmoteBubble emote={emote} pal={pal} mine={isHuman} />}
         <View style={styles.cAvatarWrap}>
+        {winBadge && !dimmed && (
+          <View style={styles.winPill} pointerEvents="none"><Text style={styles.winPillText}>{winBadge}</Text></View>
+        )}
         {hasHoleCardsToDisplay && !dimmed && !handOff && (
           <Animated.View
             key={dealKey}
@@ -393,6 +404,9 @@ function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shown
         <View style={[styles.pod, shadows.soft, isCurrent && styles.podActive, won && styles.podWon, lost && styles.podLost, { opacity: dimmed ? 0.5 : 1 }]}>
           <View style={styles.avatarWrap}>
             {renderPal(40)}
+            {winBadge && !dimmed && (
+              <View style={styles.winPill} pointerEvents="none"><Text style={styles.winPillText}>{winBadge}</Text></View>
+            )}
           </View>
           <View style={styles.info}>
             <View style={styles.nameRow}>
@@ -578,6 +592,15 @@ const styles = StyleSheet.create({
   stackRow: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 16 },
   allIn: { backgroundColor: colors.red, borderRadius: radii.pill, paddingHorizontal: 6, paddingVertical: 1 },
   allInText: { fontFamily: fonts.semibold, fontSize: 9, color: '#fff' },
+  // Absolute so it overlays the avatar corner and never reflows the pod, which
+  // the whole table is measured down from. Placement is intentionally outside
+  // the avatar box by a few points; confirm on a simulator before shipping.
+  winPill: {
+    position: 'absolute', top: -6, right: -6, zIndex: 6,
+    backgroundColor: colors.green, borderRadius: radii.pill,
+    paddingHorizontal: 5, paddingVertical: 1, borderWidth: 1, borderColor: '#0006',
+  },
+  winPillText: { fontFamily: fonts.semibold, fontSize: 9, color: '#fff' },
   info: { marginLeft: 8 },
   name: { fontFamily: fonts.semibold, fontSize: 12, color: colors.onDark, maxWidth: 74, flexShrink: 1 },
   /* Bumped from 13. These are the numbers a decision is made on, and they

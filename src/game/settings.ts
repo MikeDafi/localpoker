@@ -295,7 +295,7 @@ export const SETTINGS_SCHEMA: SettingsSection[] = [
   {
     id: 'social', title: 'Friends', icon: '👥',
     fields: [
-      { key: 'pushNotifications', label: 'Notify me', type: 'toggle', help: 'When a friend adds you or opens a table.' },
+      { key: 'pushNotifications', label: 'Notify me', type: 'toggle', help: 'When a friend invites you to a table.' },
     ],
   },
   {

@@ -65,6 +65,11 @@ export const enablePushNotifications = async (): Promise<PushSetupResult> => {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
         name: 'Friends and invites',
+        // AndroidImportance is a real runtime enum (DEFAULT === 5), re-exported
+        // from the package root via `export *`. eslint-plugin-import cannot
+        // follow a declared enum through that re-export, so it wrongly reports
+        // it missing from the namespace; the value resolves fine at runtime.
+        // eslint-disable-next-line import/namespace
         importance: Notifications.AndroidImportance.DEFAULT,
       });
     }

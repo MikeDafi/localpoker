@@ -3,10 +3,10 @@ import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import Animated, { FadeIn, SlideInDown, Easing } from 'react-native-reanimated';
 import { colors, fonts, radii, shadows, spacing, type, numeric, motion, easings } from '../theme/theme';
 import { useApp, derivedStats } from '../state/AppContext';
+import { gameAsStats, mergeStats } from '../game/stats';
 import { InfoDot, InfoNote } from './InfoDot';
 import { LIVE_STAT_KEYS, OPPONENT_STAT_KEYS, STAT_HELP, statHelpText, type StatKey } from '../game/statHelp';
-import { observedStats, emptyCounters, type ObservedTable, type ObservedCounters } from '../game/observedStats';
-import { isDurableOpponentKey } from '../game/opponentHistory';
+import { observedStats, emptyCounters, type ObservedTable } from '../game/observedStats';
 import { PalAvatar } from './PalAvatar';
 import type { PalConfig } from '../avatar/palConfig';
 
@@ -38,18 +38,21 @@ export interface LiveStatsPanelProps {
   opponents?: LiveStatsOpponent[];
   /** What this table has been seen to do. */
   observed?: ObservedTable;
-  /** What these players did at previous tables, keyed the same way. */
-  history?: Record<string, ObservedCounters>;
   /** Open straight onto this player, set by tapping their seat. */
   focusPlayerId?: string | null;
   /** Your own Pal, for the "You" tab. */
   youPal?: PalConfig;
+  /**
+   * The id of the game being played, as `recordHand` tags each hand. The "You"
+   * tab is scoped to this game's record so your numbers match the window the
+   * opponent tabs show, rather than your lifetime totals. Absent (or before the
+   * first hand lands) the tab shows a zeroed this-game, never lifetime.
+   */
+  currentGameId?: string;
 }
 
 /** 'you', or an opponent id. One tab per person, rather than one shared list. */
 type Tab = string;
-/** Within an opponent, this table or everything before it. */
-type Span = 'current' | 'previous';
 
 /**
  * The in-game stats sheet.
@@ -67,14 +70,20 @@ export function LiveStatsPanel({
   winProbability,
   opponents = [],
   observed,
-  history = {},
   focusPlayerId = null,
   youPal,
+  currentGameId,
 }: LiveStatsPanelProps) {
   const { stats } = useApp();
-  const d = derivedStats(stats);
+  // The "You" tab reads this game's record, not lifetime. `gameAsStats` turns
+  // the per-game counters back into the Stats shape the tab already draws, so
+  // nothing below the data source changes. Before the first hand of a game is
+  // recorded there is no record yet, so fall back to a zeroed this-game rather
+  // than to lifetime.
+  const youGame = currentGameId ? (stats.games ?? []).find((g) => g.id === currentGameId) : undefined;
+  const youStats = youGame ? gameAsStats(youGame) : mergeStats();
+  const d = derivedStats(youStats);
   const [tab, setTab] = useState<Tab>('you');
-  const [span, setSpan] = useState<Span>('current');
 
   /*
    * Tapping a seat should land on that player, not on a list to pick them from
@@ -98,10 +107,10 @@ export function LiveStatsPanel({
       // semantic colour, so nothing competes for attention.
       case 'winRate': return { value: `${d.winRate}%`, color: colors.green };
       case 'showdownWin': return { value: `${d.showdownWinRate}%` };
-      case 'handsLifetime': return { value: `${stats.handsPlayed}` };
+      case 'handsLifetime': return { value: `${youStats.handsPlayed}` };
       case 'handsSession': return { value: `${sessionHands}` };
       case 'netChips':
-        return { value: `${stats.netChips >= 0 ? '+' : ''}${stats.netChips.toLocaleString()}` };
+        return { value: `${youStats.netChips >= 0 ? '+' : ''}${youStats.netChips.toLocaleString()}` };
       default: return { value: '-' };
     }
   };
@@ -195,46 +204,19 @@ export function LiveStatsPanel({
             (() => {
               const who = opponents.find((o) => o.id === activeTab);
               if (!who) return null;
-              const live = observed?.counters[who.id] ?? emptyCounters();
-              const past: ObservedCounters = history[who.id] ?? emptyCounters();
               /*
-               * A bot has no past to show.
-               *
-               * Bot ids are generated per table, so nothing is ever recorded
-               * against one (see `isDurableOpponentKey`). Offering the tab
-               * anyway gave every bot a "Previous" that was permanently
-               * empty, which reads as the app having lost the figures rather
-               * than there never having been any.
+               * Only this game is shown. The panel used to offer a "Previous"
+               * span built from play at other tables, but the live sheet is
+               * about the hand in front of you, and lifetime history belongs on
+               * the stats screen. Dropping it also makes every tab, yours and
+               * theirs, read the same single window: this game.
                */
-              const hasPast = isDurableOpponentKey(who.id);
-              const shownSpan: Span = hasPast ? span : 'current';
-              const s = observedStats(shownSpan === 'current' ? live : past);
+              const s = observedStats(observed?.counters[who.id] ?? emptyCounters());
               return (
                 <View style={styles.oppCard}>
-                  {/* This table or every table before it. Both are earned by
-                      watching, so neither can be faked, but they answer
-                      different questions: whether someone has changed gear
-                      tonight, and what they are like generally. */}
-                  {hasPast && (
-                    <View style={styles.spanTabs}>
-                      {(['current', 'previous'] as Span[]).map((sp) => (
-                        <Pressable
-                          key={sp}
-                          onPress={() => { setSpan(sp); setOpenHelp(null); }}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: shownSpan === sp }}
-                          style={[styles.spanTab, shownSpan === sp && styles.spanTabActive]}
-                        >
-                          <Text style={[styles.spanText, shownSpan === sp && styles.spanTextActive]}>
-                            {sp === 'current' ? 'This game' : 'Previous'}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  )}
                   <Text style={styles.oppHands}>
                     {s.handsSeen === 0
-                      ? shownSpan === 'current' ? 'No hands seen yet' : 'You have not played them before'
+                      ? 'No hands seen yet'
                       : `${s.handsSeen} hand${s.handsSeen === 1 ? '' : 's'} seen${s.handsSeen < 20 ? ', still a small sample' : ''}`}
                   </Text>
                   <View style={styles.oppGrid}>
@@ -292,11 +274,6 @@ const styles = StyleSheet.create({
   handle: { alignSelf: 'center', width: 44, height: 4, borderRadius: 2, backgroundColor: colors.surfaceBorderStrong, marginBottom: spacing.md },
   title: { fontFamily: fonts.bold, fontSize: 20, color: colors.onDark, marginBottom: spacing.md },
   tabs: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md, paddingRight: spacing.sm },
-  spanTabs: { flexDirection: 'row', gap: spacing.xs, marginBottom: spacing.sm },
-  spanTab: { flex: 1, paddingVertical: 6, borderRadius: radii.pill, alignItems: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder },
-  spanTabActive: { backgroundColor: colors.surfaceBorderStrong, borderColor: colors.blueLight },
-  spanText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.onDarkSoft },
-  spanTextActive: { color: colors.onDark },
   tab: { minWidth: 92, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.pill, alignItems: 'center', backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.surfaceBorder },
   /*
    * With a face the tab is a small card rather than a pill: a pill's fully
