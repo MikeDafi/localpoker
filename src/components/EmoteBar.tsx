@@ -60,18 +60,46 @@ export function EmoteBar({
   onEmote,
   ownedCosmeticIds = NO_OWNED_COSMETICS,
   pal = DEFAULT_PAL,
+  yourTurn = false,
 }: {
   onEmote: (emote: Emote) => void;
   ownedCosmeticIds?: readonly string[];
   /** The player's own Pal, so the motion row shows the face that will do it. */
   pal?: PalConfig;
+  /** It is this player's turn to act. */
+  yourTurn?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  /*
+   * Your turn closes the sheet.
+   *
+   * The sheet covers the whole table, the action buttons and the turn clock
+   * included, and nothing in it said whose turn it was. Typing a message as
+   * your turn came round looked like the game had frozen: no Call button,
+   * and the clock running out underneath. So the moment it becomes your turn
+   * the sheet gets out of the way. The draft is kept (it lives here, not in
+   * the sheet), so reopening picks the message up where it was left.
+   *
+   * Only on the change into your turn: opening chat during your own turn is
+   * a choice, and the bar at the top of the sheet says the clock is running.
+   */
+  const [lastTurn, setLastTurn] = useState(yourTurn);
+  if (yourTurn !== lastTurn) {
+    setLastTurn(yourTurn);
+    if (yourTurn) setOpen(false);
+  }
   // The message box sat in the home-indicator strip with only 12pt below it.
   const insets = useSafeAreaInsets();
-  // Sized from what the text actually needs, one line to two. Left to grow on
-  // its own, the box kept its one-line height and the second line spilled out.
-  const [inputHeight, setInputHeight] = useState(46);
+  /*
+   * One line or two, decided by laying the text out off screen at the box's
+   * own width and counting the lines, not by the box's reported content size.
+   * On iOS that report arrives twice per mount, once without the box's
+   * vertical padding and once with it, so a one-line draft read as two and a
+   * reopened sheet showed a tall, half-empty box.
+   */
+  const [boxWidth, setBoxWidth] = useState(0);
+  const [lines, setLines] = useState(1);
+  const inputHeight = lines > 1 ? INPUT_TWO_LINES : INPUT_ONE_LINE;
   const [text, setText] = useState('');
 
   // The available curated pack, shown at once. Thumbnails are Giphy's tiny static
@@ -145,6 +173,16 @@ export function EmoteBar({
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.bottom} style={styles.sheetWrap} pointerEvents="box-none">
           <Animated.View entering={SlideInDown.duration(motion.base).easing(Easing.bezier(...easings.out))} exiting={SlideOutDown.duration(motion.fast)} style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.md) }, shadows.panel]}>
             <View style={styles.handle} />
+            {yourTurn && (
+              <Pressable
+                onPress={() => setOpen(false)}
+                style={styles.turnBar}
+                accessibilityRole="button"
+                accessibilityLabel="It's your turn. Back to the table"
+              >
+                <Text style={styles.turnBarText}>Your turn · back to table</Text>
+              </Pressable>
+            )}
 
             <ScrollView
               style={styles.scroll}
@@ -290,11 +328,11 @@ export function EmoteBar({
               <View style={styles.inputRow}>
                 <TextInput
                   value={text}
-                  onChangeText={(next) => { setText(next); if (!next) setInputHeight(46); }}
+                  onChangeText={setText}
                   placeholder="Type a message…"
                   placeholderTextColor={colors.onDarkMuted}
                   style={[styles.input, { height: inputHeight }]}
-                  onContentSizeChange={(e) => setInputHeight(Math.min(72, Math.max(46, Math.ceil(e.nativeEvent.contentSize.height) + 26)))}
+                  onLayout={(e) => setBoxWidth(e.nativeEvent.layout.width)}
                   maxLength={MESSAGE_MAX_LENGTH}
                   /*
                    * Grows to a second line rather than scrolling sideways, so
@@ -311,6 +349,19 @@ export function EmoteBar({
                 <Pressable onPress={sendText} style={[styles.sendBtn, !text.trim() && styles.sendBtnDisabled]} disabled={!text.trim()}>
                   <Text style={styles.sendText}>Send</Text>
                 </Pressable>
+                {/* The measuring copy: same font and inner width as the box,
+                    invisible, only here to report how many lines the text takes. */}
+                {boxWidth > 0 && (
+                  // Never takes a touch: it sits over the box, invisible.
+                  <View pointerEvents="none" style={styles.inputMeasureWrap} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                    <Text
+                      style={[styles.inputMeasure, { width: Math.max(1, boxWidth - 2 * INPUT_PAD_X - 2) }]}
+                      onTextLayout={(e) => setLines(Math.max(1, e.nativeEvent.lines.length))}
+                    >
+                      {text || ' '}
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
           </Animated.View>
@@ -328,6 +379,10 @@ function LockedMark({ compact = false }: { compact?: boolean }) {
     </View>
   );
 }
+
+const INPUT_PAD_X = 16;
+const INPUT_ONE_LINE = 46;
+const INPUT_TWO_LINES = 70;
 
 const styles = StyleSheet.create({
   /*
@@ -405,13 +460,20 @@ const styles = StyleSheet.create({
   lockedQuickChip: { borderColor: colors.gold, backgroundColor: colors.surface },
   lockedLabel: { color: colors.onDarkMuted },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  turnBar: {
+    alignSelf: 'stretch', height: 36, borderRadius: radii.pill, marginBottom: spacing.sm,
+    backgroundColor: colors.gold, alignItems: 'center', justifyContent: 'center',
+  },
+  turnBarText: { fontFamily: fonts.bold, fontSize: 14, color: '#2A2210' },
   count: { alignSelf: 'flex-end', marginRight: 96, marginBottom: 4, fontFamily: fonts.medium, fontSize: 12, color: colors.onDarkMuted, fontVariant: ['tabular-nums'] },
   countNear: { color: colors.amber },
   countFull: { color: colors.red, fontFamily: fonts.semibold },
   input: {
-    flex: 1, minHeight: 46, maxHeight: 72, paddingTop: 13, paddingBottom: 13, textAlignVertical: 'center', borderRadius: 23, backgroundColor: colors.surfaceAlt,
-    borderWidth: 1, borderColor: colors.surfaceBorder, paddingHorizontal: 16, fontFamily: fonts.medium, fontSize: 15, color: colors.onDark,
+    flex: 1, paddingTop: 13, paddingBottom: 13, textAlignVertical: 'center', borderRadius: 23, backgroundColor: colors.surfaceAlt,
+    borderWidth: 1, borderColor: colors.surfaceBorder, paddingHorizontal: INPUT_PAD_X, fontFamily: fonts.medium, fontSize: 15, color: colors.onDark,
   },
+  inputMeasureWrap: { position: 'absolute', left: 0, top: 0, opacity: 0 },
+  inputMeasure: { fontFamily: fonts.medium, fontSize: 15 },
   sendBtn: { height: 46, paddingHorizontal: 20, borderRadius: radii.pill, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' },
   sendBtnDisabled: { backgroundColor: colors.surfaceAlt },
   sendText: { fontFamily: fonts.semibold, fontSize: 14, color: '#fff' },

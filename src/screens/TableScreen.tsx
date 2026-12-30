@@ -4420,10 +4420,10 @@ export function TableScreen({ navigation, route }: Props) {
           )}
           {coach.active ? (
             <View {...coach.reactTarget}>
-              <EmoteBar onEmote={(emote) => { sendEmote(emote); coach.note('reacted'); }} ownedCosmeticIds={cosmetics.ownedCosmeticIds} pal={profile.pal} />
+              <EmoteBar onEmote={(emote) => { sendEmote(emote); coach.note('reacted'); }} ownedCosmeticIds={cosmetics.ownedCosmeticIds} pal={profile.pal} yourTurn={isHumanTurn} />
             </View>
           ) : (
-            <EmoteBar onEmote={sendEmote} ownedCosmeticIds={cosmetics.ownedCosmeticIds} pal={profile.pal} />
+            <EmoteBar onEmote={sendEmote} ownedCosmeticIds={cosmetics.ownedCosmeticIds} pal={profile.pal} yourTurn={isHumanTurn} />
           )}
         </View>
       </View>
