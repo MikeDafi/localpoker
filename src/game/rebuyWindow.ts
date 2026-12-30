@@ -141,6 +141,35 @@ export function playersToEvict(players: readonly SeatedPlayer[], tournament = fa
   return tournament ? [] : bustedPlayers(players);
 }
 
+/**
+ * How many chips a rebuy grants, decided on the host.
+ *
+ * The ceiling is the biggest live stack at the table: a returning player may
+ * come back as deep as the chip leader, never deeper, so a rebuy cannot mint
+ * the biggest stack out of nothing. When no one else has chips (a heads-up
+ * table where both busted the same hand), there is nothing to match, so the
+ * configured starting stack stands in rather than leaving a zero ceiling that
+ * no rebuy could satisfy. The requested amount is only a proposal; it is
+ * clamped into [one big blind, ceiling] here, because trusting the number a
+ * guest sends would let a modified client print chips. With no amount (an
+ * older client) the configured starting stack is restored unchanged, which is
+ * the behaviour the table had before sized rebuys.
+ */
+export function rebuyGrant(input: {
+  players: readonly SeatedPlayer[];
+  playerId: string;
+  startingStack: number;
+  requestedAmount?: number;
+  bigBlind?: number;
+}): number {
+  const ceiling = tableRebuyCeiling(input.players, input.playerId);
+  const effectiveMax = ceiling > 0 ? ceiling : Math.max(1, Math.floor(input.startingStack));
+  const floor = Math.min(Math.max(1, Math.floor(input.bigBlind ?? 1)), effectiveMax);
+  return Number.isFinite(input.requestedAmount)
+    ? Math.max(floor, Math.min(effectiveMax, Math.floor(input.requestedAmount as number)))
+    : Math.floor(input.startingStack);
+}
+
 export type RebuyRequestDecision<T extends SeatedPlayer = SeatedPlayer> =
   | { status: 'applied'; playerId: string; chips: number; players: T[] }
   | { status: 'already-applied'; playerId: string; chips: number }
@@ -179,28 +208,13 @@ export function applyRebuyRequest<T extends SeatedPlayer>(input: {
     return { status: 'rejected', reason: 'invalid-starting-stack' };
   }
 
-  /*
-   * How many chips this rebuy grants, decided on the host.
-   *
-   * The ceiling is the biggest live stack at the table: a returning player may
-   * come back as deep as the chip leader, never deeper, so a rebuy cannot mint
-   * the biggest stack out of nothing. When no one else has chips (a heads-up
-   * table where both busted the same hand), there is nothing to match, so the
-   * configured starting stack stands in rather than leaving a zero ceiling that
-   * no rebuy could satisfy. The guest's requested amount is only a proposal; it
-   * is clamped into [one big blind, ceiling] here, because trusting the number a
-   * guest sends would let a modified client print chips.
-   */
-  const ceiling = tableRebuyCeiling(input.players, input.playerId);
-  const effectiveMax = ceiling > 0 ? ceiling : Math.max(1, Math.floor(input.startingStack));
-  const floor = Math.min(Math.max(1, Math.floor(input.bigBlind ?? 1)), effectiveMax);
-  // Only a guest-proposed amount is clamped into [one big blind, ceiling]. With
-  // no amount (an older client, or the offline/default path) the configured
-  // starting stack is restored unchanged, which is the behaviour the table had
-  // before sized rebuys, so wiring this in does not change an unsized rebuy.
-  const grant = Number.isFinite(input.requestedAmount)
-    ? Math.max(floor, Math.min(effectiveMax, Math.floor(input.requestedAmount as number)))
-    : Math.floor(input.startingStack);
+  const grant = rebuyGrant({
+    players: input.players,
+    playerId: input.playerId,
+    startingStack: input.startingStack,
+    requestedAmount: input.requestedAmount,
+    bigBlind: input.bigBlind,
+  });
 
   if (player.chips >= grant && !player.sittingOut) {
     return { status: 'already-applied', playerId: input.playerId, chips: player.chips };
@@ -270,6 +284,9 @@ export function applyTopUp<T extends SeatedPlayer>(input: {
   startingStack: number;
   handOver: boolean;
   tournament?: boolean;
+  /** Stack to bring the player up to. Defaults to the starting stack; a
+   *  busted player's approved, sized rebuy passes its clamped grant here. */
+  target?: number;
 }): TopUpDecision<T> {
   if (input.tournament) return { status: 'rejected', reason: 'tournament' };
   const player = input.players.find((p) => p.id === input.playerId);
@@ -277,13 +294,16 @@ export function applyTopUp<T extends SeatedPlayer>(input: {
   if (!Number.isFinite(input.startingStack) || input.startingStack <= 0) {
     return { status: 'rejected', reason: 'invalid-starting-stack' };
   }
-  if (player.chips >= input.startingStack) return { status: 'not-needed' };
+  const target = input.target !== undefined && Number.isFinite(input.target) && input.target > 0
+    ? Math.floor(input.target)
+    : input.startingStack;
+  if (player.chips >= target) return { status: 'not-needed' };
   if (!input.handOver) return { status: 'deferred' };
   return {
     status: 'applied',
-    chips: input.startingStack,
+    chips: target,
     players: input.players.map((p) => (
-      p.id === input.playerId ? { ...p, chips: input.startingStack, sittingOut: false } as T : p
+      p.id === input.playerId ? { ...p, chips: target, sittingOut: false } as T : p
     )),
   };
 }

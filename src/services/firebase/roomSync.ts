@@ -2348,6 +2348,69 @@ export const subscribeRebuyRequests = (
   }
 };
 
+/**
+ * Every rebuy request currently open in the room, on every change.
+ *
+ * Unlike `subscribeRebuyRequests`, which hands the host each new request once,
+ * this delivers the whole set each time, removals included. Voters need that to
+ * know when a request they were asked about has been settled, and the host
+ * needs it to keep re-tallying a request while its votes come in.
+ */
+export const subscribePendingRebuys = (
+  code: string,
+  cb: (requests: RoomRebuyRequest[]) => void,
+): (() => void) => {
+  const db = getConfiguredDb();
+  const roomCode = cleanKey(code);
+  if (!db || !roomCode) return noop;
+
+  try {
+    return onValue(ref(db, rebuysPath(roomCode)), (snapshot) => {
+      const value = snapshot.val() as Record<string, unknown> | null;
+      const requests: RoomRebuyRequest[] = [];
+      for (const [playerId, raw] of Object.entries(value ?? {})) {
+        if (isRoomRebuyRequest(playerId, raw)) requests.push(raw);
+      }
+      cb(requests);
+    }, (error) => {
+      reportFirebaseError('pending-rebuys-callback', error);
+    });
+  } catch (error) {
+    reportFirebaseError('subscribe-pending-rebuys', error);
+    return noop;
+  }
+};
+
+/** Every approve/deny on open rebuys, keyed requester then voter, on every change. */
+export const subscribeRebuyVotes = (
+  code: string,
+  cb: (votes: Record<string, Record<string, RoomRebuyVote>>) => void,
+): (() => void) => {
+  const db = getConfiguredDb();
+  const roomCode = cleanKey(code);
+  if (!db || !roomCode) return noop;
+
+  try {
+    return onValue(ref(db, `${roomPath(roomCode)}/rebuyVotes`), (snapshot) => {
+      const value = snapshot.val() as Record<string, Record<string, unknown>> | null;
+      const votes: Record<string, Record<string, RoomRebuyVote>> = {};
+      for (const [requesterId, byVoter] of Object.entries(value ?? {})) {
+        for (const [voterId, raw] of Object.entries(byVoter ?? {})) {
+          const vote = raw as Partial<RoomRebuyVote> | null;
+          if (!vote || typeof vote.approve !== 'boolean' || typeof vote.ts !== 'number') continue;
+          (votes[requesterId] ??= {})[voterId] = { approve: vote.approve, ts: vote.ts };
+        }
+      }
+      cb(votes);
+    }, (error) => {
+      reportFirebaseError('rebuy-votes-callback', error);
+    });
+  } catch (error) {
+    reportFirebaseError('subscribe-rebuy-votes', error);
+    return noop;
+  }
+};
+
 /** Reactions from everyone else at the table. */
 export const subscribeEmotes = (
   code: string,

@@ -24,7 +24,8 @@ import {
 } from '../game/settings';
 import { applyOutfit } from '../game/outfits';
 import { calledThisStreet } from '../game/betLabel';
-import { applyRebuyRequest, applyTopUp, canDealHand, localPlayerEvicted, playersToEvict, rebuyNotice, rebuyPhase } from '../game/rebuyWindow';
+import { applyRebuyRequest, applyTopUp, canDealHand, localPlayerEvicted, playersToEvict, rebuyGrant, rebuyNotice, rebuyPhase } from '../game/rebuyWindow';
+import { clampRebuyAmount, rebuyBounds, rebuyToApprove, tallyRebuy, type RebuyBounds, type RebuyVoteBook } from '../game/rebuyApproval';
 import { applyBlindLevel, blindsDue, isEliminated, tournamentWinner } from '../game/tournament';
 import { blindsForMode, formatBlindLevel, formatTournamentStatus, isTournamentMode, tournamentLevelForMode, tournamentTableStatus } from '../game/gameMode';
 import { FeltSurface } from '../components/FeltSurface';
@@ -119,7 +120,10 @@ import {
   requestRebuy,
   voteRunItTwice,
   subscribeActions,
-  subscribeRebuyRequests,
+  subscribePendingRebuys,
+  subscribeRebuyVotes,
+  castRebuyVote,
+  clearRebuyVotes,
   sendEmoteToRoom,
   subscribeEmotes,
   exposeOwnCard,
@@ -137,6 +141,7 @@ import {
   claimHost,
   markPresent,
   type RoomClosureNotice,
+  type RoomRebuyRequest,
   type RoomPrivateView,
   type RoomState,
 } from '../services/firebase';
@@ -2096,7 +2101,9 @@ export function TableScreen({ navigation, route }: Props) {
    * request is lost and the player taps again, which is cheaper than another
    * room node and another rule.
    */
-  const pendingTopUps = useRef<Set<string>>(new Set());
+  // Player id to the stack they are owed: undefined means the starting stack
+  // (a plain top-up); a number is a busted player's approved, sized rebuy.
+  const pendingTopUps = useRef<Map<string, number | undefined>>(new Map());
   const [topUpTick, setTopUpTick] = useState(0);
   const ownsChips = !roomCode || !firebaseOnline || isOnlineHost;
   useEffect(() => {
@@ -2104,8 +2111,8 @@ export function TableScreen({ navigation, route }: Props) {
     const base = (roomCode ? getCachedHostGame(roomCode) : null) ?? stateRef.current ?? state;
     if (base.street !== 'showdown') return;
     let players = base.players;
-    for (const id of [...pendingTopUps.current]) {
-      const decision = applyTopUp({ players, playerId: id, startingStack: base.config.startingStack, handOver: true, tournament });
+    for (const [id, target] of [...pendingTopUps.current]) {
+      const decision = applyTopUp({ players, playerId: id, startingStack: base.config.startingStack, handOver: true, tournament, target });
       if (decision.status === 'deferred') continue;
       pendingTopUps.current.delete(id);
       if (decision.status === 'applied') players = decision.players;
@@ -2148,19 +2155,28 @@ export function TableScreen({ navigation, route }: Props) {
       return;
     }
     sound.play('coins');
-    pendingTopUps.current.add(human.id);
+    pendingTopUps.current.set(human.id, undefined);
     setTopUpTick((t) => t + 1);
     if (note) showAlert('Topping up', note);
   };
 
-  const rebuy = () => {
+  /**
+   * Buy back in for `amount`, chosen in the rebuy picker.
+   *
+   * Online, everyone (the host included) asks through the request node, so a
+   * bust is put to the table and the host grants the clamped amount once
+   * somebody vouches; the host's own bust needs a yes like anyone else's. At a
+   * bots table there is nobody to ask, so the chips land at once, clamped to
+   * the same bounds the picker showed.
+   */
+  const rebuy = (amount?: number) => {
     if (tournament) {
       showAlert('No rebuy', 'Tournament players are eliminated when they run out of chips.');
       return;
     }
 
-    if (roomCode && firebaseOnline && !isOnlineHost) {
-      requestRebuy(roomCode)
+    if (roomCode && firebaseOnline) {
+      requestRebuy(roomCode, amount)
         .then((result) => {
           if (result.ok) {
             sound.play('coins');
@@ -2179,12 +2195,29 @@ export function TableScreen({ navigation, route }: Props) {
     setState((prev) => {
       const next: GameState = JSON.parse(JSON.stringify(prev));
       const me = next.players.find((p) => p.id === human.id);
-      if (me && me.chips < settings.startingStack) {
-        me.chips = settings.startingStack;
-        me.sittingOut = false;
-      }
+      if (!me || me.chips > 0) return next;
+      const bounds = rebuyBounds({
+        players: next.players,
+        requesterId: human.id,
+        bigBlind: next.config.bigBlind,
+        startingStack: settings.startingStack,
+      });
+      // Nobody else has chips (the table is over anyway): fall back to the
+      // starting stack, as the rebuy always did.
+      me.chips = bounds.max > 0 && amount !== undefined ? clampRebuyAmount(amount, bounds) : settings.startingStack;
+      me.sittingOut = false;
       return next;
     });
+  };
+
+  /*
+   * The amount picker, opened from either Rebuy entry point. `thenDeal` is
+   * the end-of-hand prompt, which deals the next hand once the rebuy is in.
+   */
+  const [rebuyPicker, setRebuyPicker] = useState<{ thenDeal: boolean } | null>(null);
+  const openRebuy = (thenDeal: boolean) => {
+    if (tournament) { rebuy(); return; }
+    setRebuyPicker({ thenDeal });
   };
 
   /**
@@ -2649,7 +2682,7 @@ export function TableScreen({ navigation, route }: Props) {
     if (!tournament && human.chips <= 0) {
       showAlert('Out of chips', 'Rebuy for free and keep playing?', [
         { text: 'Back to menu', style: 'cancel', onPress: () => { clearSavedGameForClosedTable(); navigation.replace('Home'); } },
-        { text: 'Rebuy (free)', onPress: () => { rebuy(); startNext(); } },
+        { text: 'Rebuy', onPress: () => openRebuy(true) },
       ]);
       return;
     }
@@ -3030,7 +3063,69 @@ export function TableScreen({ navigation, route }: Props) {
    */
   const waitingOnPlayer = !!current && !humanEliminated && !actionSending && !(isHumanTurn && !boardOnFelt)
     && !rebuyMessage && !runoutStatus;
+  /*
+   * Open rebuy requests and the votes on them, mirrored for every online seat.
+   *
+   * Voters need the live set to be asked (and to stop being asked once a
+   * request is settled), the requester needs it to show they are waiting on
+   * the table, and the host settles from it.
+   */
+  const [pendingRebuys, setPendingRebuys] = useState<RoomRebuyRequest[]>([]);
+  const [rebuyVoteBook, setRebuyVoteBook] = useState<RebuyVoteBook>({});
+  useEffect(() => {
+    // Nothing to mirror offline; the room code is fixed for this screen, so
+    // the empty initial state is already right.
+    if (!roomCode || !firebaseOnline) return undefined;
+    const offRequests = subscribePendingRebuys(roomCode, setPendingRebuys);
+    const offVotes = subscribeRebuyVotes(roomCode, setRebuyVoteBook);
+    return () => { offRequests(); offVotes(); };
+  }, [roomCode, firebaseOnline]);
+
   const mustRebuy = rebuyState.phase === 'waiting' && rebuyState.players.some((p) => p.id === human.id);
+  // Asked the table and still busted: the button waits rather than inviting a
+  // second request. A denial clears the request, which brings the button back.
+  const myRebuyPending = human.chips <= 0 && pendingRebuys.some((r) => r.playerId === human.id);
+  const pickerBounds: RebuyBounds = rebuyBounds({
+    players: state.players,
+    requesterId: human.id,
+    bigBlind: state.config.bigBlind,
+    startingStack: settings.startingStack,
+  });
+  /*
+   * Another player's bust put to this seat. Bots and players sitting out are
+   * not asked (they are not counted either, see tallyRebuy). `answeredRebuy`
+   * hides the banner the moment this seat answers, before the vote round-trips.
+   */
+  const [answeredRebuy, setAnsweredRebuy] = useState<string | null>(null);
+  const rebuyAsk = roomCode && firebaseOnline && !human.sittingOut
+    ? rebuyToApprove(pendingRebuys, rebuyVoteBook, state.players, human.id)
+    : null;
+  const rebuyAskKey = rebuyAsk ? `${rebuyAsk.playerId}:${rebuyAsk.ts}` : null;
+  const rebuyAskPlayer = rebuyAsk ? state.players.find((p) => p.id === rebuyAsk.playerId) : undefined;
+  const rebuyAskAmount = rebuyAsk
+    ? rebuyGrant({
+      players: state.players,
+      playerId: rebuyAsk.playerId,
+      startingStack: state.config.startingStack,
+      requestedAmount: rebuyAsk.amount,
+      bigBlind: state.config.bigBlind,
+    })
+    : 0;
+  const answerRebuy = (approve: boolean) => {
+    if (!roomCode || !rebuyAsk || !rebuyAskKey) return;
+    sound.play('tap');
+    setAnsweredRebuy(rebuyAskKey);
+    castRebuyVote(roomCode, rebuyAsk.playerId, approve)
+      .then((result) => {
+        if (result.ok) return;
+        setAnsweredRebuy(null);
+        showAlert('Vote not sent', result.reason ?? 'Check your connection and try again.');
+      })
+      .catch((error) => {
+        setAnsweredRebuy(null);
+        captureError(error, { tags: { area: 'firebase-room-sync', operation: 'cast-rebuy-vote' } });
+      });
+  };
 
   /*
    * When this device asked for the next hand, per hand number.
@@ -3211,27 +3306,60 @@ export function TableScreen({ navigation, route }: Props) {
     });
   };
 
+  /*
+   * The host settles each open request, re-tallying as votes arrive.
+   *
+   * A request from a busted player is put to the table: it waits until one
+   * person at the table approves (or everyone says no), and only then are chips
+   * granted, clamped on this device to the table's ceiling. A request from a
+   * player who still has chips is a cash-game top-up and is not voted on. Bust
+   * versus top-up is read from the requester's stack, not from whether the
+   * rebuy clock is running: at a table that can still deal (three or more
+   * players, one busts) the clock never starts, and keying off it used to wave
+   * a bust through as a full-stack top-up with no vote and no sizing.
+   *
+   * `handledRebuys` remembers the request timestamp each player was settled
+   * at, because the request node is only cleared after the result publishes
+   * and every snapshot in between would otherwise settle it again.
+   */
+  const handledRebuys = useRef<Map<string, number>>(new Map());
   useEffect(() => {
-    if (!roomCode || !firebaseOnline || !isOnlineHost) {
-      return undefined;
-    }
+    if (!roomCode || !firebaseOnline || !isOnlineHost) return;
+    const currentState = getCachedHostGame(roomCode) ?? stateRef.current;
+    if (!currentState) return;
 
-    return subscribeRebuyRequests(roomCode, (request) => {
-      const currentState = getCachedHostGame(roomCode) ?? stateRef.current;
-      if (!currentState) return;
-      const clearHandledRequest = () => {
+    for (const request of pendingRebuys) {
+      if (handledRebuys.current.get(request.playerId) === request.ts) continue;
+      const requester = currentState.players.find((p) => p.id === request.playerId);
+      const busted = !!requester && requester.chips <= 0 && !tournament;
+      // Only a sized request goes to a vote. An older build sends no amount and
+      // cannot show anyone the approval banner, so waiting on a vote for it
+      // could hold the player out indefinitely; it is settled the way it always
+      // was, at the starting stack.
+      const needsVote = busted && request.amount !== undefined;
+
+      const settle = () => {
+        handledRebuys.current.set(request.playerId, request.ts);
         clearRebuyRequest(roomCode, request.playerId).catch((error: unknown) => {
           captureError(error, { tags: { area: 'firebase-room-sync', operation: 'clear-rebuy-request' } });
         });
+        if (busted) {
+          clearRebuyVotes(roomCode, request.playerId).catch((error: unknown) => {
+            captureError(error, { tags: { area: 'firebase-room-sync', operation: 'clear-rebuy-votes' } });
+          });
+        }
       };
+
+      if (needsVote) {
+        const outcome = tallyRebuy(currentState.players, request.playerId, rebuyVoteBook);
+        if (outcome === 'pending') continue;
+        if (outcome === 'denied') { settle(); continue; }
+      }
 
       const decision = applyRebuyRequest({
         players: currentState.players,
         playerId: request.playerId,
         startingStack: currentState.config.startingStack,
-        // The guest's proposed chips, clamped to the table ceiling inside
-        // applyRebuyRequest. Undefined (an unsized request) restores the
-        // starting stack exactly as before.
         requestedAmount: request.amount,
         bigBlind: currentState.config.bigBlind,
         windowOpen: currentState.street === 'showdown' && !canDealHand(currentState.players),
@@ -3241,37 +3369,53 @@ export function TableScreen({ navigation, route }: Props) {
       });
 
       if (decision.status === 'rejected' && decision.reason === 'not-in-rebuy-window' && !tournament) {
-        // Not a bust: a cash-game top-up. Applied now if the hand is over,
-        // otherwise held until it is (see the pending top-up effect).
-        pendingTopUps.current.add(request.playerId);
+        // No rebuy clock running: either a cash-game top-up, or an approved
+        // bust at a table that can still deal. Applied once the hand is over
+        // (see the pending top-up effect), a bust at its clamped grant.
+        const target = busted
+          ? rebuyGrant({
+            players: currentState.players,
+            playerId: request.playerId,
+            startingStack: currentState.config.startingStack,
+            requestedAmount: request.amount,
+            bigBlind: currentState.config.bigBlind,
+          })
+          : undefined;
+        pendingTopUps.current.set(request.playerId, target);
         setTopUpTick((t) => t + 1);
-        clearHandledRequest();
-        return;
+        settle();
+        continue;
       }
 
       if (decision.status === 'applied') {
+        handledRebuys.current.set(request.playerId, request.ts);
         const next = { ...currentState, players: decision.players };
         stateRef.current = next;
         setState(next);
         publishHostGameState(roomCode, next)
           .then((r) => {
             noteSync(r.ok);
-            if (r.ok) clearHandledRequest();
+            if (r.ok) settle();
+            else handledRebuys.current.delete(request.playerId);
           })
           .catch((error) => {
             noteSync(false);
+            handledRebuys.current.delete(request.playerId);
             captureError(error, { tags: { area: 'firebase-room-sync', operation: 'publish-after-rebuy' } });
           });
-      } else if (decision.status === 'rejected') {
+        // One grant per pass: the next request is settled against the state
+        // this one produced, on the re-render it causes.
+        return;
+      }
+
+      if (decision.status === 'rejected') {
         captureError(new Error(`rebuy-request-${decision.reason}`), {
           tags: { area: 'firebase-room-sync', operation: 'reject-rebuy-request' },
         });
-        clearHandledRequest();
-      } else {
-        clearHandledRequest();
       }
-    });
-  }, [firebaseOnline, isOnlineHost, noteSync, rebuyOpenedAt, roomCode, tournament]);
+      settle();
+    }
+  }, [pendingRebuys, rebuyVoteBook, firebaseOnline, isOnlineHost, noteSync, rebuyOpenedAt, roomCode, tournament, state]);
 
   /*
    * The window closed.
@@ -3878,6 +4022,17 @@ export function TableScreen({ navigation, route }: Props) {
       )}
 
       <View style={[styles.tableArea, { height: stageH }]} onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; setArea((prev) => (prev.w === w && prev.h === h ? prev : { w, h })); }}>
+        {rebuyAsk && rebuyAskKey !== answeredRebuy && (
+          <View style={styles.rebuyAsk} accessibilityLiveRegion="polite">
+            <Text style={styles.rebuyAskText} numberOfLines={2}>
+              {rebuyAskPlayer ? visiblePlayer(rebuyAskPlayer).name : 'A player'} wants to rebuy for {rebuyAskAmount.toLocaleString()}
+            </Text>
+            <View style={styles.rebuyAskButtons}>
+              <WiiButton label="No" variant="white" size="sm" onPress={() => answerRebuy(false)} />
+              <WiiButton label="Let them in" variant="green" size="sm" onPress={() => answerRebuy(true)} />
+            </View>
+          </View>
+        )}
         {/* felt oval: matte surface, top-lit rail edge, inner shadow at the rail */}
         {/* A store felt runs corner to corner into its accent hue; the
             classic table keeps its plain top-lit shading. */}
@@ -4428,13 +4583,16 @@ export function TableScreen({ navigation, route }: Props) {
             {((bustedOut && resultShown) || mustRebuy) && (
               <View style={{ marginTop: spacing.sm }}>
                 <WiiButton
-                  label={mustRebuy && rebuyState.phase === 'waiting'
-                    ? `Rebuy (free) \u00b7 ${rebuyState.secondsLeft}s`
-                    : 'Rebuy (free)'}
+                  label={myRebuyPending
+                    ? 'Waiting for the table to OK it\u2026'
+                    : mustRebuy && rebuyState.phase === 'waiting'
+                      ? `Rebuy (free) \u00b7 ${rebuyState.secondsLeft}s`
+                      : 'Rebuy (free)'}
                   variant="gold"
                   size="md"
                   fullWidth
-                  onPress={rebuy}
+                  disabled={myRebuyPending}
+                  onPress={() => openRebuy(false)}
                 />
               </View>
             )}
@@ -4656,6 +4814,21 @@ export function TableScreen({ navigation, route }: Props) {
         // with itself. Same id `recordHand` tags each hand with.
         currentGameId={`${roomCode ?? 'bots'}:${String(seed)}`}
       />
+
+      {rebuyPicker && (
+        <RebuyPicker
+          bounds={pickerBounds}
+          step={Math.max(1, state.config.bigBlind)}
+          online={!!roomCode && firebaseOnline}
+          onCancel={() => setRebuyPicker(null)}
+          onConfirm={(amount) => {
+            const { thenDeal } = rebuyPicker;
+            setRebuyPicker(null);
+            rebuy(pickerBounds.max > 0 ? amount : undefined);
+            if (thenDeal) startNext();
+          }}
+        />
+      )}
 
       <TableMenu
         visible={menuOpen}
@@ -5015,6 +5188,100 @@ function MenuValue({ text, on }: { text: string; on?: boolean }) {
   );
 }
 
+/**
+ * Choose how much to rebuy for: one big blind up to the biggest stack at the
+ * table, opening on the starting stack so the common case is one tap. Online
+ * the amount is a proposal the host clamps again; the copy says the table has
+ * to OK it so nobody is surprised by the wait.
+ */
+function RebuyPicker({ bounds, step, online, onCancel, onConfirm }: {
+  bounds: RebuyBounds;
+  step: number;
+  online: boolean;
+  onCancel: () => void;
+  onConfirm: (amount: number) => void;
+}) {
+  const [amount, setAmount] = useState(bounds.suggested);
+  // A functional update, so a held button's repeats build on each other
+  // rather than on the value from the render the press started in.
+  const nudge = (direction: 1 | -1) => (multiplier: number) => {
+    setAmount((prev) => clampRebuyAmount(prev + direction * step * multiplier, bounds));
+  };
+  const down = useHoldRepeat(nudge(-1));
+  const up = useHoldRepeat(nudge(1));
+  const pick = (value: number) => setAmount(value);
+  const presets = [
+    { label: 'Min', value: bounds.min },
+    { label: 'Half', value: clampRebuyAmount(bounds.max / 2, bounds) },
+    { label: 'Max', value: bounds.max },
+  ];
+  const noRange = bounds.max <= 0;
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
+      <Pressable style={styles.menuBackdrop} onPress={onCancel} accessibilityLabel="Cancel rebuy">
+        <Pressable style={styles.menuSheet} onPress={() => {}}>
+          <Text style={styles.menuTitle}>Rebuy</Text>
+          <Text style={styles.rebuyPickerHint}>
+            {noRange
+              ? 'Nobody else has chips to match, so you\u2019ll be back to the starting stack.'
+              : `Up to ${bounds.max.toLocaleString()}, the biggest stack at the table.${online ? ' Someone at the table has to OK it.' : ''}`}
+          </Text>
+          {!noRange && (
+            <>
+              <View style={[styles.menuStepper, styles.rebuyPickerStepper]}>
+                <Pressable
+                  disabled={amount <= bounds.min}
+                  onPressIn={down.onPressIn}
+                  onPressOut={down.onPressOut}
+                  style={[styles.menuStepBtn, amount <= bounds.min && styles.menuStepBtnOff]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Less"
+                >
+                  <Text style={styles.menuStepText}>−</Text>
+                </Pressable>
+                <Text style={styles.rebuyPickerValue} accessibilityLabel={`Rebuy amount ${amount}`}>{amount.toLocaleString()}</Text>
+                <Pressable
+                  disabled={amount >= bounds.max}
+                  onPressIn={up.onPressIn}
+                  onPressOut={up.onPressOut}
+                  style={[styles.menuStepBtn, amount >= bounds.max && styles.menuStepBtnOff]}
+                  accessibilityRole="button"
+                  accessibilityLabel="More"
+                >
+                  <Text style={styles.menuStepText}>+</Text>
+                </Pressable>
+              </View>
+              <View style={styles.rebuyPickerPresets}>
+                {presets.map((p) => (
+                  <Pressable
+                    key={p.label}
+                    onPress={() => pick(p.value)}
+                    style={[styles.menuValuePill, amount === p.value && styles.menuValuePillOn]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${p.label}, ${p.value}`}
+                  >
+                    <Text style={[styles.menuRowValue, amount === p.value && styles.menuRowValueOn]}>{p.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
+          <View style={styles.rebuyPickerActions}>
+            <WiiButton label="Cancel" variant="white" size="md" onPress={onCancel} style={{ flex: 1 }} />
+            <WiiButton
+              label={noRange ? 'Rebuy' : `${online ? 'Ask for' : 'Rebuy'} ${amount.toLocaleString()}`}
+              variant="gold"
+              size="md"
+              onPress={() => onConfirm(amount)}
+              style={{ flex: 1.4 }}
+            />
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 /** Minus, the value, plus: the same control Game Setup uses, held to ramp. */
 function MenuStepper({ field, value, onChange }: {
   field: SettingField;
@@ -5330,6 +5597,14 @@ const styles = StyleSheet.create({
   waiting: { alignItems: 'center', paddingVertical: spacing.lg },
   rebuyNotice: { fontFamily: fonts.semibold, fontSize: 14, color: colors.gold, textAlign: 'center', marginTop: spacing.xs },
   rebuyNoticeUrgent: { color: colors.red },
+  rebuyAsk: { position: 'absolute', top: spacing.sm, left: spacing.lg, right: spacing.lg, zIndex: 60, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.goldDeep, borderRadius: radii.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, gap: spacing.sm, ...shadows.panel },
+  rebuyAskText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.onDark, textAlign: 'center' },
+  rebuyAskButtons: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm },
+  rebuyPickerHint: { fontFamily: fonts.medium, fontSize: 13, color: colors.onDarkSoft, marginBottom: spacing.sm },
+  rebuyPickerStepper: { justifyContent: 'center', marginVertical: spacing.sm },
+  rebuyPickerValue: { fontFamily: fonts.bold, fontSize: 26, color: colors.gold, minWidth: 120, textAlign: 'center', ...numeric },
+  rebuyPickerPresets: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  rebuyPickerActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
   waitingText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.onDarkSoft },
   // The theme's subheading, one step up from the 15pt status lines, so who the
   // table is waiting on reads at a glance. 18pt leaves "Waiting for " plus a

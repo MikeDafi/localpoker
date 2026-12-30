@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import {
   MIN_PLAYERS_TO_DEAL,
+  rebuyGrant,
   REBUY_WINDOW_MS,
   applyRebuyRequest,
   bustedPlayers,
@@ -400,5 +401,17 @@ describe('applyRebuyRequest', () => {
     });
 
     expect(result).toEqual({ status: 'rejected', reason: 'invalid-starting-stack' });
+  });
+});
+
+describe('rebuyGrant', () => {
+  const players = [{ id: 'me', name: 'Me', chips: 0, sittingOut: false }, { id: 'a', name: 'A', chips: 700, sittingOut: false }];
+  it('clamps a request into one big blind to the biggest stack', () => {
+    expect(rebuyGrant({ players, playerId: 'me', startingStack: 1000, requestedAmount: 5000, bigBlind: 20 })).toBe(700);
+    expect(rebuyGrant({ players, playerId: 'me', startingStack: 1000, requestedAmount: 3, bigBlind: 20 })).toBe(20);
+    expect(rebuyGrant({ players, playerId: 'me', startingStack: 1000, requestedAmount: 333.7, bigBlind: 20 })).toBe(333);
+  });
+  it('restores the starting stack when no amount was asked for', () => {
+    expect(rebuyGrant({ players, playerId: 'me', startingStack: 1000 })).toBe(1000);
   });
 });

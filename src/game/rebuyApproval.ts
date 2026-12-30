@@ -117,3 +117,61 @@ export function rebuyApproved(votes: readonly RebuyVote[]): boolean {
 export function rebuyDenied(votes: readonly RebuyVote[]): boolean {
   return rebuyOutcome(votes) === 'denied';
 }
+
+/** A pending rebuy as the table sees it: who asked, and for how much. */
+export interface PendingRebuy {
+  playerId: string;
+  amount?: number;
+  ts: number;
+}
+
+/** The answers recorded so far on each requester's rebuy, keyed requester then voter. */
+export type RebuyVoteBook = Record<string, Record<string, { approve: boolean }> | undefined>;
+
+/**
+ * The table's verdict on one requester's rebuy, from the votes on record.
+ *
+ * Everyone seated except the requester gets a say, bots and players who
+ * stepped away excepted: someone sitting out is not watching the table, and
+ * counting them would only hold a request open until the rebuy clock ran out.
+ * The requester's own answer is ignored, so nobody can vouch for themself. A
+ * seat that has not answered counts as undecided, so the request stays open
+ * until somebody vouches or everyone has said no.
+ */
+export function tallyRebuy(
+  players: readonly RebuySeat[],
+  requesterId: string,
+  votes: RebuyVoteBook | undefined,
+): RebuyOutcome {
+  const answers = votes?.[requesterId] ?? {};
+  const ballots: RebuyVote[] = players
+    .filter((p) => p.id !== requesterId && !p.sittingOut)
+    .map((p) => ({ voterId: p.id, approve: p.isBot ? null : answers[p.id]?.approve ?? null, isBot: !!p.isBot }));
+  return rebuyOutcome(ballots);
+}
+
+/**
+ * The rebuy this player should be asked to approve, if any.
+ *
+ * Only a busted requester counts: the same request node also carries
+ * cash-game top-ups from players who still have chips, and those are not put
+ * to a vote. Nor is an unsized request, which comes from an older build and
+ * is settled by the host without a vote. A request this player already
+ * answered, or their own, is skipped. Oldest first, so two busts in the same
+ * hand are asked about in order.
+ */
+export function rebuyToApprove(
+  requests: readonly PendingRebuy[],
+  votes: RebuyVoteBook | undefined,
+  players: readonly RebuySeat[],
+  viewerId: string,
+): PendingRebuy | null {
+  const busted = new Set(players.filter((p) => p.chips <= 0).map((p) => p.id));
+  const open = requests
+    .filter((r) => r.playerId !== viewerId
+      && r.amount !== undefined
+      && busted.has(r.playerId)
+      && votes?.[r.playerId]?.[viewerId] === undefined)
+    .sort((a, b) => a.ts - b.ts);
+  return open[0] ?? null;
+}

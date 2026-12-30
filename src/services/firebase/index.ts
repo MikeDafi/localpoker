@@ -67,6 +67,8 @@ export {
   setPlayerPal,
   subscribeActions,
   subscribeRebuyRequests,
+  subscribePendingRebuys,
+  subscribeRebuyVotes,
   sendEmoteToRoom,
   subscribeEmotes,
   exposeOwnCard,
