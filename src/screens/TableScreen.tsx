@@ -4237,6 +4237,7 @@ export function TableScreen({ navigation, route }: Props) {
                 reaction={reactionFor(p.id)}
                 idleMotion={settings.avatarIdleMotion && !animsOff && !handOver}
                 emote={visibleEmote(p.id)}
+                bubbleRoom={{ centerX: pos.left + SEAT_W / 2, areaWidth: area.w }}
                 dealKey={`${state.handNumber}`}
                 dealAnimate={dealAnimate}
                 dealDelay={dealDelay(p.id, 0)}
@@ -4265,6 +4266,7 @@ export function TableScreen({ navigation, route }: Props) {
               reaction={reactionFor(human.id)}
               idleMotion={settings.avatarIdleMotion && !animsOff && !handOver}
               emote={visibleEmote(human.id)}
+              bubbleRoom={{ centerX: area.w / 2, areaWidth: area.w }}
             />
           </Pressable>
         </View>

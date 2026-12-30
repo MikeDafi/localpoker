@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Image } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming, withSequence, cancelAnimation, Easing, ZoomIn, FadeOut, FadeInDown } from 'react-native-reanimated';
 import { AnimatedPal } from './AnimatedPal';
 import { PalMotion } from './PalMotion';
@@ -14,6 +15,7 @@ import type { Player } from '../engine';
 import type { CardBackVariant } from './CardBack';
 import type { MaybeHoleCard } from '../game/holeCardExposure';
 import { propsEqual } from './propsEqual';
+import { MESSAGE_MAX_WIDTH, messageBubbleMaxWidth, messageBubbleShift } from './messageBubbleLayout';
 
 export interface SeatProps {
   player: Player;
@@ -46,6 +48,12 @@ export interface SeatProps {
   compact?: boolean;
   /** A reaction the player is currently "saying" (shown as a bubble). */
   emote?: Emote | null;
+  /**
+   * Where this seat sits across the table, so a typed message can be wider
+   * than the seat and still stay on screen: the seat's centre and the table's
+   * width, in the table's own coordinates.
+   */
+  bubbleRoom?: { centerX: number; areaWidth: number };
   /** Changes each hand so the deal animation replays. */
   dealKey?: string;
   /** Offset (px) the cards are thrown from, the middle of the felt. */
@@ -135,7 +143,7 @@ const EXPOSED_CARD_SCALE = 2.5;
 /** A compact pod's width when the rail has room for it. */
 const COMPACT_POD_W = 84;
 
-function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shownCards, displayCards, won, lost, reaction, idleMotion = true, compact = false, emote = null, dealKey, dealFrom, dealDelay = 0, dealStep = 400, dealAnimate = true, showBet = true, called = false, handOff = false, back, cardsLeft = false, avatarSize = 42, podWidth = COMPACT_POD_W, winPct = null }: SeatProps) {
+function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shownCards, displayCards, won, lost, reaction, idleMotion = true, compact = false, emote = null, dealKey, dealFrom, dealDelay = 0, dealStep = 400, dealAnimate = true, showBet = true, called = false, handOff = false, back, cardsLeft = false, avatarSize = 42, podWidth = COMPACT_POD_W, winPct = null, bubbleRoom }: SeatProps) {
   const dimmed = player.folded || player.sittingOut;
   const pulse = useSharedValue(0);
 
@@ -256,7 +264,7 @@ function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shown
   if (compact) {
     return (
       <View style={[styles.cWrap, { width: wrapW }]}>
-        {emote && <EmoteBubble emote={emote} pal={pal} mine={isHuman} />}
+        {emote && <EmoteBubble emote={emote} pal={pal} mine={isHuman} room={bubbleRoom} />}
         <View style={styles.cAvatarWrap}>
         {winBadge && !dimmed && (
           <View style={styles.winPill} pointerEvents="none"><Text style={styles.winPillText}>{winBadge}</Text></View>
@@ -365,7 +373,7 @@ function SeatInner({ player, pal, isCurrent, isDealer, isHuman, showCards, shown
 
   return (
     <View style={styles.wrap}>
-      {emote && <EmoteBubble emote={emote} pal={pal} mine={isHuman} />}
+      {emote && <EmoteBubble emote={emote} pal={pal} mine={isHuman} room={bubbleRoom} />}
       {!isHuman && hasHoleCardsToDisplay && (
         <View style={styles.cards}>
           {/*
@@ -464,8 +472,20 @@ function BetChips({ amount, called }: { amount: number; called?: boolean }) {
 }
 
 /** A short-lived reaction bubble that pops above a player's seat. */
-function EmoteBubble({ emote, pal, mine }: { emote: Emote; pal: PalConfig; mine: boolean }) {
+function EmoteBubble({ emote, pal, mine, room }: { emote: Emote; pal: PalConfig; mine: boolean; room?: { centerX: number; areaWidth: number } }) {
   const t = useSharedValue(0);
+  // How far a typed message slides in from the edge of the table, worked out
+  // from its own measured width once it has laid out.
+  const [shift, setShift] = useState(0);
+  /*
+   * Below the seat instead of above it, when above would run under the
+   * status bar or the Dynamic Island. A seat on the top of the rail has only
+   * a few points between its face and the top of the screen, and a message
+   * grown upward from there was drawn straight through the island.
+   */
+  const [below, setBelow] = useState(false);
+  const anchorRef = useRef<React.ComponentRef<typeof View>>(null);
+  const insets = useSafeAreaInsets();
   useEffect(() => {
     if (emote.anim) {
       const dur = emote.anim === 'spin' ? 850 : emote.anim === 'shake' ? 220 : 480;
@@ -507,8 +527,33 @@ function EmoteBubble({ emote, pal, mine }: { emote: Emote; pal: PalConfig; mine:
    */
   if (emote.type === 'palMotion') return null;
 
+  /*
+   * A typed message gets its own anchor: wide, centred on the seat, and hung
+   * from the top of the seat so it grows upward into the empty space above
+   * the face rather than down over it.
+   *
+   * The anchor has to be the bubble's full width. It used to span the seat,
+   * about 118pt, and a child cannot lay out wider than its parent, so every
+   * message wrapped at the seat's width whatever the bubble's own cap said.
+   */
+  const maxW = room ? messageBubbleMaxWidth(room.areaWidth) : MESSAGE_MAX_WIDTH;
+  const anchorStyle = isText
+    ? [styles.messageAnchor, below ? styles.messageAnchorBelow : styles.messageAnchorAbove, { width: maxW, marginLeft: -maxW / 2, transform: [{ translateX: shift }] }]
+    : styles.emoteAnchor;
+  const checkRoomAbove = () => {
+    if (below) return; // once moved down it stays, so it cannot flicker between the two
+    // A frame later: in the layout pass itself the view is not attached to
+    // the window yet and reports zeros, which read as "no room above" and
+    // sent every bubble below its seat.
+    requestAnimationFrame(() => {
+      anchorRef.current?.measureInWindow((_x, y, _w, h) => {
+        if (h > 0 && y < insets.top + 4) setBelow(true);
+      });
+    });
+  };
+
   return (
-    <View style={[styles.emoteAnchor, isText && (mine ? styles.emoteAnchorMine : styles.emoteAnchorTheirs)]} pointerEvents="none">
+    <View ref={anchorRef} style={anchorStyle} pointerEvents="none" onLayout={isText ? checkRoomAbove : undefined}>
       {/*
         * The entrance and the loop live on two views. A layout animation and an
         * animated transform on the same view fight over `transform`.
@@ -519,9 +564,20 @@ function EmoteBubble({ emote, pal, mine }: { emote: Emote; pal: PalConfig; mine:
         * "cut off by the border" a tester reported.
         */}
       <Animated.View entering={entering} exiting={FadeOut.duration(motion.instant)}>
-        <Animated.View style={[styles.emoteBubble, isEmoji && styles.emoteBubbleEmoji, isText && styles.messageBubble, isText && (mine ? styles.messageBubbleMine : styles.messageBubbleTheirs), emote.type === 'sticker' && styles.emoteBubbleSticker, isGif && styles.emoteBubbleGif, shadows.soft, animStyle]}>
+        <Animated.View
+          style={[styles.emoteBubble, isEmoji && styles.emoteBubbleEmoji, isText && styles.messageBubble, isText && { maxWidth: maxW }, isText && (mine ? styles.messageBubbleMine : styles.messageBubbleTheirs), emote.type === 'sticker' && styles.emoteBubbleSticker, isGif && styles.emoteBubbleGif, shadows.soft, animStyle]}
+          onLayout={isText && room ? (e) => setShift(messageBubbleShift(room.centerX, e.nativeEvent.layout.width, room.areaWidth)) : undefined}
+        >
           {isGif ? (
             <Image source={{ uri: emote.value }} style={styles.emoteGif} resizeMode="cover" />
+          ) : isText ? (
+            /*
+             * Three lines is the most a capped forty-character message can
+             * need even on a narrow table, so it is never cut off. Balanced
+             * and push-out breaking keep a wrapped message from leaving one
+             * short word alone on its last line.
+             */
+            <Text style={textStyle} numberOfLines={3} textBreakStrategy="balanced" lineBreakStrategyIOS="push-out">{emote.value}</Text>
           ) : (
             <Text style={textStyle} numberOfLines={2}>{emote.value}</Text>
           )}
@@ -534,8 +590,12 @@ function EmoteBubble({ emote, pal, mine }: { emote: Emote; pal: PalConfig; mine:
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center' },
   emoteAnchor: { position: 'absolute', top: -44, left: 0, right: 0, alignItems: 'center', zIndex: 30 },
-  emoteAnchorMine: { alignItems: 'flex-end' },
-  emoteAnchorTheirs: { alignItems: 'flex-start' },
+  // Above and below are separate styles, not one overriding the other: a
+  // later `bottom: undefined` does not clear an earlier `bottom`, and with both
+  // edges pinned the bubble was crushed to a blank sliver.
+  messageAnchor: { position: 'absolute', left: '50%', alignItems: 'center', zIndex: 30 },
+  messageAnchorAbove: { bottom: '100%', marginBottom: 6 },
+  messageAnchorBelow: { top: '100%', marginTop: 6 },
   emoteBubble: {
     backgroundColor: colors.surface, borderRadius: radii.pill, borderWidth: 1, borderColor: colors.surfaceBorderStrong,
     paddingHorizontal: spacing.md, paddingVertical: 5, maxWidth: 150,
