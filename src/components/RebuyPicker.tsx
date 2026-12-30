@@ -32,8 +32,8 @@ export interface RebuyPickerProps {
   haptics: boolean;
   /** Online, the request is out and the table has not answered yet. */
   waiting?: boolean;
-  /** Seconds left on the rebuy clock, when one is running for this player. */
-  secondsLeft?: number;
+  /** Share of the rebuy clock left, 1 down to 0, when one is running for this player. */
+  timeLeft?: number;
   /** Give up the seat. The other way out of the sheet; there is no close. */
   onLeave: () => void;
   onConfirm: (amount: number) => void;
@@ -52,7 +52,7 @@ export interface RebuyPickerProps {
  * Gesture Handler needs its own root inside a React Native Modal on iOS, or
  * the slider never receives a touch.
  */
-export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, waiting = false, secondsLeft, onLeave, onConfirm }: RebuyPickerProps) {
+export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, waiting = false, timeLeft, onLeave, onConfirm }: RebuyPickerProps) {
   const noRange = bounds.max <= 0;
   // Clear of the home indicator on phones that have one.
   const insets = useSafeAreaInsets();
@@ -75,6 +75,19 @@ export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, wai
       if (done) runOnJS(then)();
     }));
   }, [scrim, sheetY]);
+
+  /*
+   * The rebuy clock as a bar that shrinks, not a number. The clock ticks once
+   * a second, so each tick eases the bar to its new length over that second
+   * and it reads as a steady shrink rather than a jump.
+   */
+  const clock = useSharedValue(timeLeft ?? 1);
+  useEffect(() => {
+    if (timeLeft === undefined) return;
+    clock.set(withTiming(Math.max(0, Math.min(1, timeLeft)), { duration: 1000, easing: Easing.linear }));
+  }, [timeLeft, clock]);
+  const clockStyle = useAnimatedStyle(() => ({ width: `${clock.get() * 100}%` }));
+  const clockUrgent = timeLeft !== undefined && timeLeft <= 0.22;
 
   // The slider. `progress` follows the finger exactly; the amount snaps to
   // whole big blinds and the thumb settles onto it when the finger lifts.
@@ -166,12 +179,12 @@ export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, wai
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.title}>{waiting ? 'Waiting for the table' : 'Rebuy'}</Text>
-            {secondsLeft !== undefined && (
-              <View style={[styles.clock, secondsLeft <= 10 && styles.clockUrgent]} accessibilityLabel={`${secondsLeft} seconds left to rebuy`}>
-                <Text style={[styles.clockText, secondsLeft <= 10 && styles.clockTextUrgent]}>{secondsLeft}s</Text>
-              </View>
-            )}
           </View>
+          {timeLeft !== undefined && (
+            <View style={styles.clockTrack} accessibilityLabel="Time left to rebuy" accessibilityValue={{ min: 0, max: 100, now: Math.round(timeLeft * 100) }}>
+              <Animated.View style={[styles.clockFill, clockUrgent && styles.clockFillUrgent, clockStyle]} />
+            </View>
+          )}
 
           <View style={styles.hero}>
             <View style={styles.chips} pointerEvents="none">
@@ -266,14 +279,9 @@ const styles = StyleSheet.create({
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: colors.surfaceBorderStrong },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { fontFamily: fonts.bold, fontSize: 20, color: colors.onDark },
-  clock: {
-    minWidth: 44, height: 28, paddingHorizontal: spacing.sm, borderRadius: radii.pill,
-    backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.surfaceBorderStrong,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  clockUrgent: { borderColor: colors.red, backgroundColor: 'rgba(238,81,64,0.14)' },
-  clockText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.onDarkSoft, fontVariant: ['tabular-nums'] },
-  clockTextUrgent: { color: colors.red },
+  clockTrack: { height: 4, borderRadius: 2, backgroundColor: colors.surfaceAlt, overflow: 'hidden', marginTop: -spacing.xs },
+  clockFill: { height: 4, borderRadius: 2, backgroundColor: colors.gold },
+  clockFillUrgent: { backgroundColor: colors.red },
   controls: { gap: spacing.md },
   controlsWaiting: { opacity: 0.45 },
   actions: { flexDirection: 'row', gap: spacing.sm },

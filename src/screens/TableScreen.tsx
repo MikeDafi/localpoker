@@ -11,7 +11,7 @@ import { ScreenBackground } from '../components/ScreenBackground';
 import { useTableCoach } from '../components/TableCoach';
 import { tutorialBotDecision } from '../game/tutorial';
 import { allInEquity } from '../game/allInEquity';
-import { ShowdownReveal } from '../components/ShowdownReveal';
+import { NO_SHADOW, ShowdownReveal } from '../components/ShowdownReveal';
 import { CARD_ASPECT, feltWidthAt, fitBoardCard, layoutRevealHands, lostAtShowdown, selectShowdownHands, showdownRowOptions } from '../game/showdownLayout';
 import { SEAT_GAP, podWidthForOneArc, seatRingBottom, seatRingSlot } from '../game/seatRing';
 import { averageStartingStack, potFontSize } from '../game/chipStackLook';
@@ -24,7 +24,7 @@ import {
 } from '../game/settings';
 import { applyOutfit } from '../game/outfits';
 import { calledThisStreet } from '../game/betLabel';
-import { applyRebuyRequest, applyTopUp, canDealHand, localPlayerEvicted, playersToEvict, rebuyGrant, rebuyNotice, rebuyPhase } from '../game/rebuyWindow';
+import { REBUY_WINDOW_MS, applyRebuyRequest, applyTopUp, canDealHand, localPlayerEvicted, playersToEvict, rebuyGrant, rebuyNotice, rebuyPhase } from '../game/rebuyWindow';
 import { clampRebuyAmount, rebuyBounds, rebuyToApprove, tallyRebuy, type RebuyBounds, type RebuyVoteBook } from '../game/rebuyApproval';
 import { applyBlindLevel, blindsDue, isEliminated, tournamentWinner } from '../game/tournament';
 import { blindsForMode, formatBlindLevel, formatTournamentStatus, isTournamentMode, tournamentLevelForMode, tournamentTableStatus } from '../game/gameMode';
@@ -99,7 +99,7 @@ import { abandonedPlayers, noteActed, noteTimeout, type TimeoutCounts } from '..
 import type { Difficulty } from '../engine/bot';
 import {
   createGame, startHand, canStartHand, applyAction, legalActions, decideAction, handName, evaluateHand, compareHands, randomFloat, rerunShowdownFromSettled,
-  type GameState, type PlayerAction, type PlayerInput,
+  type Card, type GameState, type PlayerAction, type PlayerInput,
 } from '../engine';
 import {
   agreedRuns,
@@ -1364,6 +1364,24 @@ export function TableScreen({ navigation, route }: Props) {
    * Null when the pot was won without a showdown (everybody folded): there is
    * no hand to lay out, and the winner is entitled to keep it hidden.
    */
+  /*
+   * What each tabled pair makes, for the caption on its cards. The winners'
+   * names come with the result; a beaten hand has none, so it is read from its
+   * cards and the full board. Nothing while a board is still running out:
+   * "Pair" on the flop is not what anybody ends up holding.
+   */
+  const revealLabel = (hand: { label: string; outcome: 'won' | 'lost' | 'pending'; hole: (Card | null)[] }): string => {
+    if (hand.outcome === 'pending') return '';
+    if (hand.label) return hand.label;
+    const hole = hand.hole.filter((c): c is Card => !!c);
+    if (hole.length < 2 || felt.board.length < 5) return '';
+    try {
+      return handName(evaluateHand([...hole, ...felt.board]).category);
+    } catch {
+      return '';
+    }
+  };
+
   const showdownHands = useMemo(() => {
     if (multiRunVerdict) return [];
     /*
@@ -4117,6 +4135,7 @@ export function TableScreen({ navigation, route }: Props) {
                     fromX={boardThrowFrom(i).x}
                     fromY={boardThrowFrom(i).y}
                     dimmed={verdictShown && !highlighted}
+                    style={highlighted ? NO_SHADOW : undefined}
                   />
                   {/* Drawn over the card, not behind it: behind (zIndex -1) it
                       could end up under the card entirely and the board showed
@@ -4168,6 +4187,7 @@ export function TableScreen({ navigation, route }: Props) {
               tone={hand.outcome}
               highlight={highlightFor(hand)}
               animate={!animsOff}
+              label={revealLabel(hand)}
             />
           );
         })}
@@ -4553,8 +4573,8 @@ export function TableScreen({ navigation, route }: Props) {
                 const name = p ? visiblePlayer(p).name : 'Player';
                 return (
                   <Text key={w.playerId} style={styles.resultWinner} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                    {/* No "· Straight": the caption on the winner's cards says it. */}
                     {name} wins {w.amount.toLocaleString()}
-                    {w.hand ? ` \u00b7 ${handName(w.hand.category)}` : ''}
                   </Text>
                 );
               })}
@@ -4805,7 +4825,7 @@ export function TableScreen({ navigation, route }: Props) {
           fallbackAmount={settings.startingStack}
           haptics={settings.hapticsEnabled}
           waiting={myRebuyPending}
-          secondsLeft={mustRebuy && rebuyState.phase === 'waiting' ? rebuyState.secondsLeft : undefined}
+          timeLeft={mustRebuy && rebuyState.phase === 'waiting' ? rebuyState.secondsLeft / (REBUY_WINDOW_MS / 1000) : undefined}
           onLeave={leaveForGood}
           onConfirm={(amount) => {
             rebuy(pickerBounds.max > 0 ? amount : undefined);

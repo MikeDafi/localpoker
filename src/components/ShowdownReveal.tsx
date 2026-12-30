@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, Text } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming, Easing, SharedValue, WithTimingConfig } from 'react-native-reanimated';
 import { PlayingCard, Suit } from './PlayingCard';
 import { REVEAL_BEATS } from '../game/showdownLayout';
-import { colors, motion, easings } from '../theme/theme';
+import { colors, motion, easings, fonts } from '../theme/theme';
 
 export interface RevealCard {
   rank: number;
@@ -31,7 +31,20 @@ export interface ShowdownRevealProps {
   animate?: boolean;
   /** Changes per hand so the sequence replays. */
   revealKey?: string;
+  /**
+   * The hand this pair makes ("Straight", "High Card"), shown on the pair's
+   * bottom edge once the verdict lands. Empty for a hand still running out.
+   */
+  label?: string;
 }
+
+/*
+ * No drop shadow on a ringed card. The card's shadow falls a point below it,
+ * and inside a ring that read as a dark strip between the card and the
+ * border, at the bottom only: the "gap" a tester kept seeing.
+ */
+export const NO_SHADOW = { shadowOpacity: 0, elevation: 0 } as const;
+const CAPTION_H = 20;
 
 /**
  * Beats of the reveal, in ms from the start of the showdown.
@@ -108,6 +121,7 @@ export function ShowdownReveal({
   highlight,
   animate = true,
   revealKey,
+  label,
 }: ShowdownRevealProps) {
   const [startedAt] = useState(() => startedAtFor(revealKey));
   return (
@@ -127,6 +141,14 @@ export function ShowdownReveal({
           animate={animate}
           index={i}
           startedAt={startedAt}
+          /*
+           * Carried by the last card, so it draws over both of them (an earlier
+           * card's caption would sit under the card drawn after it), offset
+           * back to the middle of the pair.
+           */
+          caption={label && i === cards.length - 1
+            ? { text: label, dx: ((to[0]?.x ?? 0) - (to[i]?.x ?? 0)) / 2, span: Math.abs((to[i]?.x ?? 0) - (to[0]?.x ?? 0)) + bigSize }
+            : undefined}
         />
       ))}
     </View>
@@ -144,6 +166,7 @@ function RevealedCard({
   animate,
   index,
   startedAt,
+  caption,
 }: {
   card: RevealCard | null;
   from: { x: number; y: number };
@@ -155,6 +178,7 @@ function RevealedCard({
   animate: boolean;
   index: number;
   startedAt: number;
+  caption?: { text: string; dx: number; span: number };
 }) {
   const h = bigSize * 1.42;
   const minScale = smallSize / bigSize;
@@ -244,6 +268,9 @@ function RevealedCard({
   const undecided = tone === 'pending';
   const ringed = !undecided && (lost || highlight);
   const ringStyle = useAnimatedStyle(() => ({ opacity: ringed ? ring.value : 0 }));
+  // Its own fade: a winner's card outside the best five carries no ring, and
+  // the caption still has to show on it.
+  const captionStyle = useAnimatedStyle(() => ({ opacity: undecided ? 0 : ring.value }));
   const dimStyle = useAnimatedStyle(() => ({
     // Cards outside the best five fade back once the ring lands on the others.
     opacity: ringed || undecided ? 1 : 1 - 0.55 * ring.value,
@@ -260,9 +287,34 @@ function RevealedCard({
           <PlayingCard size={bigSize} faceDown />
         </Animated.View>
         <Animated.View style={[styles.stack, faceStyle, dimStyle]}>
-          <PlayingCard size={bigSize} rank={card?.rank} suit={card?.suit as Suit | undefined} faceDown={!card} />
+          <PlayingCard size={bigSize} rank={card?.rank} suit={card?.suit as Suit | undefined} faceDown={!card} style={ringed ? NO_SHADOW : undefined} />
         </Animated.View>
       </Animated.View>
+      {caption && !undecided ? (
+        /*
+         * On the pair's bottom edge rather than below it: a seat sits a few
+         * points under the row, and a line of text there landed on it. It
+         * fades in with the ring, so it never names a hand before the verdict.
+         */
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.caption,
+            // Mostly over the cards' bottom edge, a quarter below it: a seat
+            // sits a few points under the row and the pill must clear it.
+            { top: h - CAPTION_H * 0.75, left: bigSize / 2 + caption.dx - caption.span / 2, width: caption.span },
+            captionStyle,
+          ]}
+        >
+          {/* The pill is a view, not a styled Text: iOS stretches a Text's
+              background box and pins the words to its bottom-left corner. */}
+          <View style={[styles.pill, lost ? styles.pillLost : styles.pillWon]}>
+            <Text style={[styles.captionText, lost ? styles.captionTextLost : styles.captionTextWon]} numberOfLines={1}>
+              {caption.text}
+            </Text>
+          </View>
+        </Animated.View>
+      ) : null}
     </Animated.View>
   );
 }
@@ -282,4 +334,13 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(214,180,92,0.16)',
   },
   ringLost: { borderColor: colors.red, backgroundColor: 'rgba(238,81,64,0.16)' },
+  caption: { position: 'absolute', height: CAPTION_H, alignItems: 'center', justifyContent: 'center' },
+  // The pill is only as wide as its words; the box above spans the pair so it
+  // can centre them.
+  pill: { height: CAPTION_H, paddingHorizontal: 10, borderRadius: CAPTION_H / 2, borderWidth: 1, justifyContent: 'center' },
+  pillWon: { backgroundColor: colors.gold, borderColor: colors.goldDeep },
+  pillLost: { backgroundColor: 'rgba(20,24,30,0.94)', borderColor: colors.red },
+  captionText: { fontFamily: fonts.bold, fontSize: 12, lineHeight: 15, textAlign: 'center' },
+  captionTextWon: { color: '#2A2210' },
+  captionTextLost: { color: colors.onDark },
 });
