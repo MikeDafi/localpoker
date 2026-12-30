@@ -1,6 +1,7 @@
 import { isFirebaseConfigured } from './config';
 import { getAuthInstance, noteSignedInUid } from './auth';
 import { captureError } from '../telemetry';
+import { fitSuggestedName } from '../../game/playerName';
 
 /**
  * Sign in with Apple, offered beside Google.
@@ -131,9 +132,10 @@ export async function signInWithApple(): Promise<AppleSignInResult> {
  * as a name, so it is skipped and the directory falls back to a friend code.
  */
 export function appleSignUpField(identity: AppleIdentity): { name?: string } {
-  if (identity.givenName) return { name: identity.givenName };
+  const fromGivenName = fitSuggestedName(identity.givenName);
+  if (fromGivenName) return { name: fromGivenName };
   const email = identity.email ?? '';
   if (!email || email.endsWith('@privaterelay.appleid.com')) return {};
-  const name = email.split('@')[0]?.trim();
-  return { name: name || undefined };
+  const name = fitSuggestedName(email.split('@')[0]);
+  return name ? { name } : {};
 }

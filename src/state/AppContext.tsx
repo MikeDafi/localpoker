@@ -9,7 +9,7 @@ import { isCurrentSavedGameWrite, nextSavedGameWriteVersion } from '../game/save
 import { friendRequestAlertKeys, freshFriendRequestForAlert } from '../game/friendRequestAlert';
 import { absorbTable, pruneHistory, type OpponentHistory } from '../game/opponentHistory';
 import { emptyCosmetics, migrateCosmetics, readCosmetics, type CosmeticsState } from '../game/cosmetics';
-import { randomName } from '../game/playerName';
+import { MAX_NAME_LENGTH, MIN_NAME_LENGTH, overNameCap, randomName } from '../game/playerName';
 import {
   nextTutorialStep,
   resolveTutorialStatus,
@@ -579,8 +579,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     options: { accountKey?: string; name?: string; adoptCurrent?: boolean } = {},
   ): Promise<ActionResult> => {
     const requested = options.name?.trim();
-    if (requested && !normalizeHandle(requested)) {
-      return { ok: false, reason: 'Choose a name using 3 to 20 letters, numbers, or underscores.' };
+    const requestedHandle = requested ? normalizeHandle(requested) : null;
+    if (requested && (!requestedHandle || requestedHandle.length > MAX_NAME_LENGTH)) {
+      return { ok: false, reason: `Choose a name using ${MIN_NAME_LENGTH} to ${MAX_NAME_LENGTH} letters, numbers, or underscores.` };
     }
 
     const nextAccount = options.accountKey || GUEST_ACCOUNT;
@@ -838,8 +839,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // One name, and it doubles as the handle other players add you by, so it
       // has to satisfy the same rules the handle claim does.
       const name = normalizeHandle(raw);
-      if (!name) {
-        return { ok: false, reason: 'Choose a name using 3 to 20 letters, numbers, or underscores.' };
+      // A new name is held to the nine-character cap. Saving the name you
+      // already have is not a new name: a player holding a longer one from
+      // before the cap keeps it, rather than being told to pick another
+      // every time the field loses focus.
+      if (!name || overNameCap(name, profile.name)) {
+        return { ok: false, reason: `Choose a name using ${MIN_NAME_LENGTH} to ${MAX_NAME_LENGTH} letters, numbers, or underscores.` };
       }
       persistProfile({ ...profile, ...patch, name });
       return { ok: true };

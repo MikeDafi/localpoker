@@ -49,11 +49,14 @@ const googleUser = (uid: string) => ({
 });
 
 describe('googleSignUpField', () => {
-  it('seeds the name from the email local part', async () => {
+  it('seeds the name from the email local part, cut to the nine-character cap', async () => {
     const { googleSignUpField } = await import('../googleAuth');
     expect(
       googleSignUpField({ uid: 'u1', email: 'ada.lovelace@example.com', displayName: 'Ada', linked: false }),
-    ).toEqual({ name: 'ada.lovelace' });
+    ).toEqual({ name: 'adalovela' });
+    expect(
+      googleSignUpField({ uid: 'u1', email: 'sam@example.com', displayName: 'Sam', linked: false }),
+    ).toEqual({ name: 'sam' });
   });
 
   it('leaves the name undefined when Google gives us nothing, so login falls back', async () => {

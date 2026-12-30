@@ -12,6 +12,7 @@ import { AdBanner } from '../components/AdBanner';
 import { colors, fonts, spacing, radii } from '../theme/theme';
 import { useApp, derivedStats } from '../state/AppContext';
 import { RootStackParamList } from '../navigation/types';
+import { MAX_NAME_LENGTH, MIN_NAME_LENGTH } from '../game/playerName';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Profile'>;
 
@@ -41,10 +42,10 @@ export function ProfileScreen({ navigation }: Props) {
           <View style={{ height: spacing.lg }} />
           <Text style={styles.label}>Name</Text>
           <View style={styles.nameRow}>
-            <TextInput value={name} onChangeText={setName} onBlur={saveName} autoCapitalize="none" autoCorrect={false} placeholder="your_name" placeholderTextColor={colors.inkMuted} maxLength={20} style={styles.input} />
+            <TextInput value={name} onChangeText={setName} onBlur={saveName} autoCapitalize="none" autoCorrect={false} placeholder="your_name" placeholderTextColor={colors.inkMuted} maxLength={Math.max(MAX_NAME_LENGTH, profile.name.length)} style={styles.input} />
             <WiiButton label="Save" variant="green" size="sm" onPress={saveName} />
           </View>
-          <Text style={styles.hint}>This is how friends find you. Letters, numbers, and underscores, 3 to 20 characters.</Text>
+          <Text style={styles.hint}>This is how friends find you. Letters, numbers, and underscores, {MIN_NAME_LENGTH} to {MAX_NAME_LENGTH} characters.</Text>
 
           <View style={styles.coinRow}>
             <CoinIcon size={22} />

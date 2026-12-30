@@ -1,6 +1,7 @@
 import { isFirebaseConfigured } from './config';
 import { getAuthInstance, noteSignedInUid } from './auth';
 import { captureError } from '../telemetry';
+import { fitSuggestedName } from '../../game/playerName';
 
 /**
  * Google sign-in, the only durable identity the app offers.
@@ -128,6 +129,7 @@ export async function signInWithGoogleIdToken(idToken: string): Promise<GoogleSi
  * name keeps it, so signing in never renames you.
  */
 export function googleSignUpField(identity: GoogleIdentity): { name?: string } {
-  const name = identity.email?.split('@')[0]?.trim();
-  return { name: name || undefined };
+  // Cut to the name cap here rather than rejected later: a long address
+  // should still give the player something recognisable to start from.
+  return { name: fitSuggestedName(identity.email?.split('@')[0]) };
 }
