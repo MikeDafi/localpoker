@@ -9,6 +9,8 @@ import {
   rebuyOutcome,
   tallyRebuy,
   rebuyToApprove,
+  rebuyAmountAt,
+  rebuyProgressOf,
   type RebuySeat,
   type RebuyVote,
 } from '../rebuyApproval';
@@ -169,5 +171,43 @@ describe('rebuyToApprove', () => {
 
   it('does not ask about an older build\'s unsized request, which the host settles without a vote', () => {
     expect(rebuyToApprove([{ playerId: 'a', ts: 10 }], undefined, players, 'me')).toBeNull();
+  });
+});
+
+describe('rebuy slider', () => {
+  const bounds = { min: 20, max: 2000, suggested: 1000 };
+
+  it('pins both ends of the track to the floor and the ceiling', () => {
+    expect(rebuyAmountAt(0, bounds, 20)).toBe(20);
+    expect(rebuyAmountAt(1, bounds, 20)).toBe(2000);
+  });
+
+  it('snaps to whole big blinds in between', () => {
+    expect(rebuyAmountAt(0.5, bounds, 20)).toBe(1020);
+    expect(rebuyAmountAt(0.2513, bounds, 20) % 20).toBe(0);
+  });
+
+  it('reaches the exact ceiling even when the range is not a whole number of steps', () => {
+    const odd = { min: 20, max: 1337, suggested: 1000 };
+    expect(rebuyAmountAt(1, odd, 20)).toBe(1337);
+    expect(rebuyAmountAt(0.9999, odd, 20)).toBeLessThanOrEqual(1337);
+  });
+
+  it('clamps nonsense progress instead of throwing', () => {
+    expect(rebuyAmountAt(-3, bounds, 20)).toBe(20);
+    expect(rebuyAmountAt(7, bounds, 20)).toBe(2000);
+    expect(rebuyAmountAt(Number.NaN, bounds, 20)).toBe(20);
+  });
+
+  it('round-trips an amount through its track position', () => {
+    for (const amount of [20, 500, 1000, 2000]) {
+      expect(rebuyAmountAt(rebuyProgressOf(amount, bounds), bounds, 20)).toBe(amount);
+    }
+  });
+
+  it('treats a one-point range as a full track', () => {
+    const flat = { min: 10, max: 10, suggested: 10 };
+    expect(rebuyProgressOf(10, flat)).toBe(1);
+    expect(rebuyAmountAt(0, flat, 20)).toBe(10);
   });
 });

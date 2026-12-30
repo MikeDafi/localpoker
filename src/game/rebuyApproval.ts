@@ -175,3 +175,27 @@ export function rebuyToApprove(
     .sort((a, b) => a.ts - b.ts);
   return open[0] ?? null;
 }
+
+/**
+ * The amount a rebuy slider at `progress` (0 to 1 along the track) stands for.
+ *
+ * Snapped to whole steps (a big blind) from the floor, so dragging lands on
+ * round amounts rather than 1,037. The far end of the track is always exactly
+ * the ceiling even when the range is not a whole number of steps, so "as deep
+ * as the chip leader" is always reachable by dragging all the way.
+ */
+export function rebuyAmountAt(progress: number, bounds: RebuyBounds, step: number): number {
+  if (bounds.max <= bounds.min) return bounds.max;
+  const p = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
+  if (p >= 1) return bounds.max;
+  const unit = Math.max(1, Math.floor(step));
+  const raw = bounds.min + p * (bounds.max - bounds.min);
+  const stepped = bounds.min + Math.round((raw - bounds.min) / unit) * unit;
+  return clampRebuyAmount(stepped, bounds);
+}
+
+/** Where along the slider track (0 to 1) an amount sits. The inverse of `rebuyAmountAt`. */
+export function rebuyProgressOf(amount: number, bounds: RebuyBounds): number {
+  if (bounds.max <= bounds.min) return 1;
+  return Math.max(0, Math.min(1, (amount - bounds.min) / (bounds.max - bounds.min)));
+}

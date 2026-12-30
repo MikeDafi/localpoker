@@ -36,6 +36,7 @@ import { AnimatedNumber } from '../components/AnimatedNumber';
 import { Seat } from '../components/Seat';
 import { ActionBar } from '../components/ActionBar';
 import { WiiButton } from '../components/WiiButton';
+import { RebuyPicker } from '../components/RebuyPicker';
 import { CardFlipIcon, ChevronLeft, SettingsIcon, StatsIcon } from '../components/Icons';
 import { AdBanner, ADS_ENABLED } from '../components/AdBanner';
 import { TurnTimer } from '../components/TurnTimer';
@@ -4815,6 +4816,8 @@ export function TableScreen({ navigation, route }: Props) {
           bounds={pickerBounds}
           step={Math.max(1, state.config.bigBlind)}
           online={!!roomCode && firebaseOnline}
+          fallbackAmount={settings.startingStack}
+          haptics={settings.hapticsEnabled}
           onCancel={() => setRebuyPicker(null)}
           onConfirm={(amount) => {
             const { thenDeal } = rebuyPicker;
@@ -5183,100 +5186,6 @@ function MenuValue({ text, on }: { text: string; on?: boolean }) {
   );
 }
 
-/**
- * Choose how much to rebuy for: one big blind up to the biggest stack at the
- * table, opening on the starting stack so the common case is one tap. Online
- * the amount is a proposal the host clamps again; the copy says the table has
- * to OK it so nobody is surprised by the wait.
- */
-function RebuyPicker({ bounds, step, online, onCancel, onConfirm }: {
-  bounds: RebuyBounds;
-  step: number;
-  online: boolean;
-  onCancel: () => void;
-  onConfirm: (amount: number) => void;
-}) {
-  const [amount, setAmount] = useState(bounds.suggested);
-  // A functional update, so a held button's repeats build on each other
-  // rather than on the value from the render the press started in.
-  const nudge = (direction: 1 | -1) => (multiplier: number) => {
-    setAmount((prev) => clampRebuyAmount(prev + direction * step * multiplier, bounds));
-  };
-  const down = useHoldRepeat(nudge(-1));
-  const up = useHoldRepeat(nudge(1));
-  const pick = (value: number) => setAmount(value);
-  const presets = [
-    { label: 'Min', value: bounds.min },
-    { label: 'Half', value: clampRebuyAmount(bounds.max / 2, bounds) },
-    { label: 'Max', value: bounds.max },
-  ];
-  const noRange = bounds.max <= 0;
-  return (
-    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
-      <Pressable style={styles.menuBackdrop} onPress={onCancel} accessibilityLabel="Cancel rebuy">
-        <Pressable style={styles.menuSheet} onPress={() => {}}>
-          <Text style={styles.menuTitle}>Rebuy</Text>
-          <Text style={styles.rebuyPickerHint}>
-            {noRange
-              ? 'Nobody else has chips to match, so you\u2019ll be back to the starting stack.'
-              : `Up to ${bounds.max.toLocaleString()}, the biggest stack at the table.${online ? ' Someone at the table has to OK it.' : ''}`}
-          </Text>
-          {!noRange && (
-            <>
-              <View style={[styles.menuStepper, styles.rebuyPickerStepper]}>
-                <Pressable
-                  disabled={amount <= bounds.min}
-                  onPressIn={down.onPressIn}
-                  onPressOut={down.onPressOut}
-                  style={[styles.menuStepBtn, amount <= bounds.min && styles.menuStepBtnOff]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Less"
-                >
-                  <Text style={styles.menuStepText}>−</Text>
-                </Pressable>
-                <Text style={styles.rebuyPickerValue} accessibilityLabel={`Rebuy amount ${amount}`}>{amount.toLocaleString()}</Text>
-                <Pressable
-                  disabled={amount >= bounds.max}
-                  onPressIn={up.onPressIn}
-                  onPressOut={up.onPressOut}
-                  style={[styles.menuStepBtn, amount >= bounds.max && styles.menuStepBtnOff]}
-                  accessibilityRole="button"
-                  accessibilityLabel="More"
-                >
-                  <Text style={styles.menuStepText}>+</Text>
-                </Pressable>
-              </View>
-              <View style={styles.rebuyPickerPresets}>
-                {presets.map((p) => (
-                  <Pressable
-                    key={p.label}
-                    onPress={() => pick(p.value)}
-                    style={[styles.menuValuePill, amount === p.value && styles.menuValuePillOn]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${p.label}, ${p.value}`}
-                  >
-                    <Text style={[styles.menuRowValue, amount === p.value && styles.menuRowValueOn]}>{p.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </>
-          )}
-          <View style={styles.rebuyPickerActions}>
-            <WiiButton label="Cancel" variant="white" size="md" onPress={onCancel} style={{ flex: 1 }} />
-            <WiiButton
-              label={noRange ? 'Rebuy' : `${online ? 'Ask for' : 'Rebuy'} ${amount.toLocaleString()}`}
-              variant="gold"
-              size="md"
-              onPress={() => onConfirm(amount)}
-              style={{ flex: 1.4 }}
-            />
-          </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
-  );
-}
-
 /** Minus, the value, plus: the same control Game Setup uses, held to ramp. */
 function MenuStepper({ field, value, onChange }: {
   field: SettingField;
@@ -5593,11 +5502,6 @@ const styles = StyleSheet.create({
   rebuyAsk: { position: 'absolute', top: spacing.sm, left: spacing.lg, right: spacing.lg, zIndex: 60, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.goldDeep, borderRadius: radii.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, gap: spacing.sm, ...shadows.panel },
   rebuyAskText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.onDark, textAlign: 'center' },
   rebuyAskButtons: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm },
-  rebuyPickerHint: { fontFamily: fonts.medium, fontSize: 13, color: colors.onDarkSoft, marginBottom: spacing.sm },
-  rebuyPickerStepper: { justifyContent: 'center', marginVertical: spacing.sm },
-  rebuyPickerValue: { fontFamily: fonts.bold, fontSize: 26, color: colors.gold, minWidth: 120, textAlign: 'center', ...numeric },
-  rebuyPickerPresets: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginBottom: spacing.md },
-  rebuyPickerActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
   waitingText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.onDarkSoft },
   // The theme's subheading, one step up from the 15pt status lines, so who the
   // table is waiting on reads at a glance. 18pt leaves "Waiting for " plus a
