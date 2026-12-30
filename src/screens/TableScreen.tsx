@@ -4311,15 +4311,10 @@ export function TableScreen({ navigation, route }: Props) {
          */
         pointerEvents={runVotingActive ? 'none' : 'box-none'}
       >
-        {handHint && !human.folded ? (
-          <View style={styles.handChipSlot} pointerEvents="none">
-            {/* Kept to the gutter beside the hole cards. At full size "Three
-                of a Kind" reached across the left card. */}
-            <View style={[styles.handChip, { maxWidth: Math.max(64, (width - 2 * (width < 380 ? 76 : 86) - 10) / 2 - 10) }]}>
-              <Text style={styles.handChipText} numberOfLines={2}>{handHint}</Text>
-            </View>
-          </View>
-        ) : isShowdown && human.folded && !humanCardsShown ? (
+        {/* The hand-strength pill ("Two Pair") that sat in this gutter was
+            removed: reading your own hand is part of the game. The name is
+            still in the live stats panel for anyone who opens it. */}
+        {isShowdown && human.folded && !humanCardsShown ? (
           <View style={styles.handChipSlot} pointerEvents="none">
             <View style={styles.muckedChip}>
               <Text style={styles.muckedChipText}>Mucked</Text>
@@ -5484,7 +5479,6 @@ const styles = StyleSheet.create({
    * knowing about it. Pinned top to bottom so it stays vertically centred
    * without needing to know how tall a card is.
    */
-  handChip: { alignSelf: 'flex-start', backgroundColor: colors.surfaceAlt, borderRadius: radii.md, paddingHorizontal: spacing.sm, paddingVertical: 3, marginBottom: 6, marginLeft: 4, borderWidth: 1, borderColor: colors.surfaceBorderStrong },
   /*
    * The slot stretches, the label does not.
    *
@@ -5495,7 +5489,6 @@ const styles = StyleSheet.create({
    * size and still costs the cards no width.
    */
   handChipSlot: { position: 'absolute', left: 0, top: 0, bottom: 0, justifyContent: 'center', zIndex: 2 },
-  handChipText: { fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: colors.onDark, textAlign: 'center' },
   muckedChip: { alignSelf: 'flex-start', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: radii.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, marginBottom: 6 },
   muckedChipText: { fontFamily: fonts.medium, fontSize: 12, color: colors.onDarkSoft },
   friendsBanner: { marginHorizontal: spacing.lg, marginTop: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: radii.md, paddingVertical: 6, paddingHorizontal: spacing.md },
