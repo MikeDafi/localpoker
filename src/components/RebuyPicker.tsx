@@ -30,7 +30,12 @@ export interface RebuyPickerProps {
   /** Shown when there is no range to pick from (nobody else has chips). */
   fallbackAmount: number;
   haptics: boolean;
-  onCancel: () => void;
+  /** Online, the request is out and the table has not answered yet. */
+  waiting?: boolean;
+  /** Seconds left on the rebuy clock, when one is running for this player. */
+  secondsLeft?: number;
+  /** Give up the seat. The other way out of the sheet; there is no close. */
+  onLeave: () => void;
   onConfirm: (amount: number) => void;
 }
 
@@ -47,7 +52,7 @@ export interface RebuyPickerProps {
  * Gesture Handler needs its own root inside a React Native Modal on iOS, or
  * the slider never receives a touch.
  */
-export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, onCancel, onConfirm }: RebuyPickerProps) {
+export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, waiting = false, secondsLeft, onLeave, onConfirm }: RebuyPickerProps) {
   const noRange = bounds.max <= 0;
   // Clear of the home indicator on phones that have one.
   const insets = useSafeAreaInsets();
@@ -131,25 +136,41 @@ export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, onC
   const fillStyle = useAnimatedStyle(() => ({ width: progress.get() * width.get() }));
   const thumbStyle = useAnimatedStyle(() => ({ transform: [{ translateX: progress.get() * width.get() - THUMB / 2 }] }));
 
+  // No Min: nobody rebuys for one big blind, and the slider still reaches it.
   const presets = [
-    { label: 'Min', value: bounds.min },
     { label: '½', value: clampRebuyAmount(bounds.max / 2, bounds) },
     { label: 'Max', value: bounds.max },
   ];
+  /*
+   * Offline the chips land at once, so the sheet animates away and then
+   * hands over. Online it stays up after asking, showing the wait, and closes
+   * when the chips arrive; if the table says no it comes back to life.
+   */
+  const confirm = () => {
+    if (waiting) return;
+    if (online) onConfirm(amount);
+    else leave(() => onConfirm(amount));
+  };
 
   return (
-    <Modal visible transparent animationType="none" onRequestClose={() => leave(onCancel)} statusBarTranslucent>
+    /*
+     * Not dismissable. This is the only way back into the game, so closing it
+     * would leave a busted player with no rebuy and no way to leave but the
+     * back arrow: the two buttons are the two answers. Android's back button
+     * does nothing here for the same reason.
+     */
+    <Modal visible transparent animationType="none" onRequestClose={() => {}} statusBarTranslucent>
       <GestureHandlerRootView style={styles.root}>
-        <Animated.View style={[styles.scrim, scrimStyle]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => leave(onCancel)} accessibilityLabel="Close rebuy" />
-        </Animated.View>
+        <Animated.View style={[styles.scrim, scrimStyle]} />
         <Animated.View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.md }, shadows.raised, sheetStyle]} accessibilityViewIsModal>
           <View style={styles.handle} />
           <View style={styles.header}>
-            <Text style={styles.title}>Rebuy</Text>
-            <Pressable onPress={() => leave(onCancel)} style={styles.close} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
-              <Text style={styles.closeText}>✕</Text>
-            </Pressable>
+            <Text style={styles.title}>{waiting ? 'Waiting for the table' : 'Rebuy'}</Text>
+            {secondsLeft !== undefined && (
+              <View style={[styles.clock, secondsLeft <= 10 && styles.clockUrgent]} accessibilityLabel={`${secondsLeft} seconds left to rebuy`}>
+                <Text style={[styles.clockText, secondsLeft <= 10 && styles.clockTextUrgent]}>{secondsLeft}s</Text>
+              </View>
+            )}
           </View>
 
           <View style={styles.hero}>
@@ -166,7 +187,7 @@ export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, onC
           </View>
 
           {!noRange && (
-            <>
+            <View style={[styles.controls, waiting && styles.controlsWaiting]} pointerEvents={waiting ? 'none' : 'auto'}>
               <GestureDetector gesture={slide}>
                 <View
                   style={styles.track}
@@ -208,16 +229,20 @@ export function RebuyPicker({ bounds, step, online, fallbackAmount, haptics, onC
                   );
                 })}
               </View>
-            </>
+            </View>
           )}
 
-          <WiiButton
-            label={online ? `Ask table · ${amount.toLocaleString()}` : `Rebuy ${amount.toLocaleString()}`}
-            variant="gold"
-            size="lg"
-            fullWidth
-            onPress={() => leave(() => onConfirm(amount))}
-          />
+          <View style={styles.actions}>
+            <WiiButton label="Leave table" variant="white" size="md" onPress={() => leave(onLeave)} style={styles.leave} />
+            <WiiButton
+              label={waiting ? 'Waiting\u2026' : `Rebuy ${amount.toLocaleString()}`}
+              variant="gold"
+              size="md"
+              disabled={waiting}
+              onPress={confirm}
+              style={styles.rebuy}
+            />
+          </View>
         </Animated.View>
       </GestureHandlerRootView>
     </Modal>
@@ -241,12 +266,20 @@ const styles = StyleSheet.create({
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: colors.surfaceBorderStrong },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { fontFamily: fonts.bold, fontSize: 20, color: colors.onDark },
-  close: {
-    width: 32, height: 32, borderRadius: radii.pill,
+  clock: {
+    minWidth: 44, height: 28, paddingHorizontal: spacing.sm, borderRadius: radii.pill,
     backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.surfaceBorderStrong,
     alignItems: 'center', justifyContent: 'center',
   },
-  closeText: { fontFamily: fonts.bold, fontSize: 14, color: colors.onDarkSoft },
+  clockUrgent: { borderColor: colors.red, backgroundColor: 'rgba(238,81,64,0.14)' },
+  clockText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.onDarkSoft, fontVariant: ['tabular-nums'] },
+  clockTextUrgent: { color: colors.red },
+  controls: { gap: spacing.md },
+  controlsWaiting: { opacity: 0.45 },
+  actions: { flexDirection: 'row', gap: spacing.sm },
+  leave: { flex: 1 },
+  // Sized so "Leave table" stays on one line; at the large size it wrapped.
+  rebuy: { flex: 1.3 },
   hero: { alignItems: 'center', gap: spacing.xs, minHeight: 112, justifyContent: 'flex-end' },
   chips: { minHeight: 52, justifyContent: 'flex-end' },
   amount: { fontFamily: fonts.bold, fontSize: 40, lineHeight: 46, color: colors.gold, fontVariant: ['tabular-nums'] },

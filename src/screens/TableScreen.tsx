@@ -2211,15 +2211,6 @@ export function TableScreen({ navigation, route }: Props) {
     });
   };
 
-  /*
-   * The amount picker, opened from either Rebuy entry point. `thenDeal` is
-   * the end-of-hand prompt, which deals the next hand once the rebuy is in.
-   */
-  const [rebuyPicker, setRebuyPicker] = useState<{ thenDeal: boolean } | null>(null);
-  const openRebuy = (thenDeal: boolean) => {
-    if (tournament) { rebuy(); return; }
-    setRebuyPicker({ thenDeal });
-  };
 
   /**
    * Walk the felt through a board the engine has already finished dealing.
@@ -2599,6 +2590,14 @@ export function TableScreen({ navigation, route }: Props) {
      */
     if (rebuyState.phase === 'waiting') return;
     /*
+     * Busted at a bots table: the rebuy sheet is up and the table waits for
+     * its answer, Rebuy or Leave table. The auto-advance timer used to carry
+     * on underneath and put an "Out of chips" or "Table over" alert on top of
+     * a choice the player had not made yet. Online the table does not wait:
+     * one busted player, the host included, should not freeze everyone else.
+     */
+    if (!roomCode && rebuyOffered) return;
+    /*
      * An expired window belongs to the eviction effect, which has its own
      * message about the clock running out. Falling through would put a second
      * alert on top of that one, and iOS would queue both, so the player
@@ -2678,13 +2677,6 @@ export function TableScreen({ navigation, route }: Props) {
             ? 'Everyone else is out of chips.'
             : 'You are out of chips.',
       );
-      return;
-    }
-    if (!tournament && human.chips <= 0) {
-      showAlert('Out of chips', 'Rebuy for free and keep playing?', [
-        { text: 'Back to menu', style: 'cancel', onPress: () => { clearSavedGameForClosedTable(); navigation.replace('Home'); } },
-        { text: 'Rebuy', onPress: () => openRebuy(true) },
-      ]);
       return;
     }
     startNext();
@@ -3086,6 +3078,14 @@ export function TableScreen({ navigation, route }: Props) {
   // Asked the table and still busted: the button waits rather than inviting a
   // second request. A denial clears the request, which brings the button back.
   const myRebuyPending = human.chips <= 0 && pendingRebuys.some((r) => r.playerId === human.id);
+  /*
+   * The rebuy sheet comes up on its own the moment you are out, and it is the
+   * only way to rebuy: there is no separate button. Same moments the button
+   * used to show (your bust's result is on the felt, or the rebuy clock is
+   * running for you), and it stays up through an online request so the wait
+   * for the table's yes has somewhere to show.
+   */
+  const rebuyOffered = (bustedOut && resultShown) || mustRebuy;
   const pickerBounds: RebuyBounds = rebuyBounds({
     players: state.players,
     requesterId: human.id,
@@ -4578,22 +4578,6 @@ export function TableScreen({ navigation, route }: Props) {
             {rebuyMessage && !mustRebuy && (
               <Text style={styles.rebuyNotice}>{rebuyMessage}</Text>
             )}
-            {((bustedOut && resultShown) || mustRebuy) && (
-              <View style={{ marginTop: spacing.sm }}>
-                <WiiButton
-                  label={myRebuyPending
-                    ? 'Waiting for the table to OK it\u2026'
-                    : mustRebuy && rebuyState.phase === 'waiting'
-                      ? `Rebuy (free) \u00b7 ${rebuyState.secondsLeft}s`
-                      : 'Rebuy (free)'}
-                  variant="gold"
-                  size="md"
-                  fullWidth
-                  disabled={myRebuyPending}
-                  onPress={() => openRebuy(false)}
-                />
-              </View>
-            )}
             <View style={{ height: spacing.sm }} />
             {/* Keyed off being in a room rather than on `firebaseOnline`,
                 which is a configuration check rather than a connection
@@ -4813,19 +4797,22 @@ export function TableScreen({ navigation, route }: Props) {
         currentGameId={`${roomCode ?? 'bots'}:${String(seed)}`}
       />
 
-      {rebuyPicker && (
+      {rebuyOffered && (
         <RebuyPicker
           bounds={pickerBounds}
           step={Math.max(1, state.config.bigBlind)}
           online={!!roomCode && firebaseOnline}
           fallbackAmount={settings.startingStack}
           haptics={settings.hapticsEnabled}
-          onCancel={() => setRebuyPicker(null)}
+          waiting={myRebuyPending}
+          secondsLeft={mustRebuy && rebuyState.phase === 'waiting' ? rebuyState.secondsLeft : undefined}
+          onLeave={leaveForGood}
           onConfirm={(amount) => {
-            const { thenDeal } = rebuyPicker;
-            setRebuyPicker(null);
             rebuy(pickerBounds.max > 0 ? amount : undefined);
-            if (thenDeal) startNext();
+            // Offline the chips land at once, so deal straight on, as the old
+            // "Out of chips" prompt did. Online the request waits for the
+            // table and the host deals when it is ready.
+            if (!roomCode) startNext();
           }}
         />
       )}
