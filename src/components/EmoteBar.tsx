@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ScrollView, TextInput, Modal, KeyboardAvoidingView, Platform, Image, FlatList } from 'react-native';
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, Easing } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts, radii, shadows, spacing, type, motion, easings } from '../theme/theme';
 import { sound } from '../services/sound';
 import { GIF_LIBRARY, gifUrl, gifThumbUrl } from '../services/gifs';
@@ -19,6 +20,7 @@ import {
 } from '../game/cosmetics';
 import { DEFAULT_PAL, type PalConfig } from '../avatar/palConfig';
 import { PalMotion } from './PalMotion';
+import { MESSAGE_MAX_LENGTH, clampMessage } from './messageBubbleLayout';
 
 export type EmoteAnim = 'bounce' | 'spin' | 'pulse' | 'shake' | 'burst';
 /**
@@ -65,6 +67,11 @@ export function EmoteBar({
   pal?: PalConfig;
 }) {
   const [open, setOpen] = useState(false);
+  // The message box sat in the home-indicator strip with only 12pt below it.
+  const insets = useSafeAreaInsets();
+  // Sized from what the text actually needs, one line to two. Left to grow on
+  // its own, the box kept its one-line height and the second line spilled out.
+  const [inputHeight, setInputHeight] = useState(46);
   const [text, setText] = useState('');
 
   // The available curated pack, shown at once. Thumbnails are Giphy's tiny static
@@ -113,9 +120,9 @@ export function EmoteBar({
   };
 
   const sendText = () => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    if (send({ type: 'text', value: trimmed.slice(0, 40) })) setText('');
+    const message = clampMessage(text);
+    if (!message) return;
+    if (send({ type: 'text', value: message })) setText('');
   };
 
   return (
@@ -134,8 +141,9 @@ export function EmoteBar({
         <Animated.View entering={FadeIn.duration(motion.fast)} exiting={FadeOut.duration(motion.instant)} style={styles.backdrop}>
           <Pressable style={styles.fill} onPress={() => setOpen(false)} accessibilityLabel="Close reactions" />
         </Animated.View>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetWrap} pointerEvents="box-none">
-          <Animated.View entering={SlideInDown.duration(motion.base).easing(Easing.bezier(...easings.out))} exiting={SlideOutDown.duration(motion.fast)} style={[styles.sheet, shadows.panel]}>
+        {/* Offset by the inset the sheet already pads, so with the keyboard up the box sits on it rather than an inset's height above it. */}
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.bottom} style={styles.sheetWrap} pointerEvents="box-none">
+          <Animated.View entering={SlideInDown.duration(motion.base).easing(Easing.bezier(...easings.out))} exiting={SlideOutDown.duration(motion.fast)} style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.md) }, shadows.panel]}>
             <View style={styles.handle} />
 
             <ScrollView
@@ -259,16 +267,46 @@ export function EmoteBar({
                   </Pressable>
                 ))}
               </ScrollView>
+              {/*
+                * The limit is shown, not discovered: a counter appears over the
+                * box once typing starts and warms as it runs out, so a message
+                * is kept to what the bubble shows in full instead of being
+                * stopped mid-word with no explanation. It sits above the box,
+                * not inside it: padding the box to make room for it inside left
+                * iOS measuring the text one width and wrapping it at another.
+                */}
+              {text.length > 0 && (
+                <Text
+                  style={[
+                    styles.count,
+                    text.length >= MESSAGE_MAX_LENGTH - 5 && styles.countNear,
+                    text.length >= MESSAGE_MAX_LENGTH && styles.countFull,
+                  ]}
+                  accessibilityLabel={`${MESSAGE_MAX_LENGTH - text.length} characters left`}
+                >
+                  {text.length}/{MESSAGE_MAX_LENGTH}
+                </Text>
+              )}
               <View style={styles.inputRow}>
                 <TextInput
                   value={text}
-                  onChangeText={setText}
+                  onChangeText={(next) => { setText(next); if (!next) setInputHeight(46); }}
                   placeholder="Type a message…"
                   placeholderTextColor={colors.onDarkMuted}
-                  style={styles.input}
-                  maxLength={40}
+                  style={[styles.input, { height: inputHeight }]}
+                  onContentSizeChange={(e) => setInputHeight(Math.min(72, Math.max(46, Math.ceil(e.nativeEvent.contentSize.height) + 26)))}
+                  maxLength={MESSAGE_MAX_LENGTH}
+                  /*
+                   * Grows to a second line rather than scrolling sideways, so
+                   * the whole message stays in view while it is typed. A
+                   * single-line box cut a long one off with an ellipsis
+                   * ("no way you called that with 7..."). Return still sends.
+                   */
+                  multiline
+                  submitBehavior="submit"
                   returnKeyType="send"
                   onSubmitEditing={sendText}
+                  accessibilityHint={`Up to ${MESSAGE_MAX_LENGTH} characters`}
                 />
                 <Pressable onPress={sendText} style={[styles.sendBtn, !text.trim() && styles.sendBtnDisabled]} disabled={!text.trim()}>
                   <Text style={styles.sendText}>Send</Text>
@@ -367,8 +405,11 @@ const styles = StyleSheet.create({
   lockedQuickChip: { borderColor: colors.gold, backgroundColor: colors.surface },
   lockedLabel: { color: colors.onDarkMuted },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  count: { alignSelf: 'flex-end', marginRight: 96, marginBottom: 4, fontFamily: fonts.medium, fontSize: 12, color: colors.onDarkMuted, fontVariant: ['tabular-nums'] },
+  countNear: { color: colors.amber },
+  countFull: { color: colors.red, fontFamily: fonts.semibold },
   input: {
-    flex: 1, height: 46, borderRadius: radii.pill, backgroundColor: colors.surfaceAlt,
+    flex: 1, minHeight: 46, maxHeight: 72, paddingTop: 13, paddingBottom: 13, textAlignVertical: 'center', borderRadius: 23, backgroundColor: colors.surfaceAlt,
     borderWidth: 1, borderColor: colors.surfaceBorder, paddingHorizontal: 16, fontFamily: fonts.medium, fontSize: 15, color: colors.onDark,
   },
   sendBtn: { height: 46, paddingHorizontal: 20, borderRadius: radii.pill, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' },

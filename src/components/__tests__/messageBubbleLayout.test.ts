@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MESSAGE_EDGE_MARGIN, MESSAGE_MAX_WIDTH, messageBubbleMaxWidth, messageBubbleShift } from '../messageBubbleLayout';
+import { MESSAGE_EDGE_MARGIN, MESSAGE_MAX_LENGTH, MESSAGE_MAX_WIDTH, clampMessage, messageBubbleMaxWidth, messageBubbleShift } from '../messageBubbleLayout';
 
 describe('messageBubbleMaxWidth', () => {
   it('is wide enough for a full 40 character message on one line on a phone', () => {
@@ -33,5 +33,26 @@ describe('messageBubbleShift', () => {
 
   it('pins a bubble wider than the table to the left margin', () => {
     expect(100 - 200 + messageBubbleShift(100, 400, 300)).toBe(MESSAGE_EDGE_MARGIN);
+  });
+});
+
+describe('clampMessage', () => {
+  it('trims and leaves a message under the cap alone', () => {
+    expect(clampMessage('  nice hand  ')).toBe('nice hand');
+  });
+
+  it('holds a long message to the cap', () => {
+    expect(clampMessage('x'.repeat(100))).toHaveLength(MESSAGE_MAX_LENGTH);
+  });
+
+  it('folds pasted line breaks and runs of spaces into single spaces', () => {
+    expect(clampMessage('nice\n\nhand   lol')).toBe('nice hand lol');
+  });
+
+  it('never splits an emoji at the cut', () => {
+    const msg = `${'a'.repeat(MESSAGE_MAX_LENGTH - 1)}😀`;
+    const out = clampMessage(msg);
+    expect(out).toBe('a'.repeat(MESSAGE_MAX_LENGTH - 1));
+    expect(out).not.toMatch(/[\uD800-\uDBFF]$/);
   });
 });

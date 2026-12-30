@@ -572,12 +572,15 @@ function EmoteBubble({ emote, pal, mine, room }: { emote: Emote; pal: PalConfig;
             <Image source={{ uri: emote.value }} style={styles.emoteGif} resizeMode="cover" />
           ) : isText ? (
             /*
-             * Three lines is the most a capped forty-character message can
-             * need even on a narrow table, so it is never cut off. Balanced
+             * No line limit, so a message is never cut off with an ellipsis.
+             * The text box caps a message at MESSAGE_MAX_LENGTH, which needs
+             * at most two lines even on the narrowest phone, and the server
+             * caps every reaction at 64 characters, so an older build's
+             * longer message still shows in full on a third line. Balanced
              * and push-out breaking keep a wrapped message from leaving one
              * short word alone on its last line.
              */
-            <Text style={textStyle} numberOfLines={3} textBreakStrategy="balanced" lineBreakStrategyIOS="push-out">{emote.value}</Text>
+            <Text style={textStyle} textBreakStrategy="balanced" lineBreakStrategyIOS="push-out">{emote.value}</Text>
           ) : (
             <Text style={textStyle} numberOfLines={2}>{emote.value}</Text>
           )}

@@ -35,3 +35,30 @@ export function messageBubbleShift(centerX: number, bubbleWidth: number, areaWid
   const maxLeft = Math.max(minLeft, areaWidth - MESSAGE_EDGE_MARGIN - bubbleWidth);
   return Math.min(maxLeft, Math.max(minLeft, left)) - left;
 }
+
+/**
+ * Longest message a player can type, in the same units the text box counts
+ * (UTF-16, like `TextInput.maxLength`).
+ *
+ * Forty fits on one line of the widest bubble and two on the narrowest
+ * phone, so a message is always shown in full and never cut off with an
+ * ellipsis. The text box shows how much of it is left.
+ */
+export const MESSAGE_MAX_LENGTH = 40;
+
+/**
+ * A typed message ready to send: trimmed and held to `MESSAGE_MAX_LENGTH`.
+ *
+ * Cuts on whole characters. Slicing to forty UTF-16 units could split an
+ * emoji in half and send a broken glyph. Runs of whitespace, line breaks
+ * included, become single spaces.
+ */
+export function clampMessage(input: string): string {
+  let out = '';
+  // A pasted line break would stack the bubble; a message is one line of talk.
+  for (const ch of input.replace(/\s+/g, ' ').trim()) {
+    if (out.length + ch.length > MESSAGE_MAX_LENGTH) break;
+    out += ch;
+  }
+  return out.trim();
+}
