@@ -4334,16 +4334,11 @@ export function TableScreen({ navigation, route }: Props) {
          */
         pointerEvents={runVotingActive ? 'none' : 'box-none'}
       >
-        {/* The hand-strength pill ("Two Pair") that sat in this gutter was
-            removed: reading your own hand is part of the game. The name is
-            still in the live stats panel for anyone who opens it. */}
-        {isShowdown && human.folded && !humanCardsShown ? (
-          <View style={styles.handChipSlot} pointerEvents="none">
-            <View style={styles.muckedChip}>
-              <Text style={styles.muckedChipText}>Mucked</Text>
-            </View>
-          </View>
-        ) : null}
+        {/* Nothing sits in the gutter left of the cards. The hand-strength
+            pill ("Two Pair") went first: reading your own hand is part of
+            the game, and the name is still in the live stats panel. The
+            "Mucked" pill went after it: a folded hand stays face down at the
+            showdown while the others are tabled, which already says it. */}
         <View style={styles.humanCards} {...coach.cardsTarget}>
           {(() => {
             // The hand you actually read, and the target of the peel gesture,
@@ -5386,29 +5381,6 @@ const styles = StyleSheet.create({
   },
   boardCardWrap: { marginHorizontal: 0, borderRadius: radii.sm + 2, borderWidth: 2, borderColor: 'transparent' },
   winRing: { position: 'absolute', top: -2, left: -2, borderWidth: 2, borderColor: colors.gold, borderRadius: radii.sm + 2 },
-  /*
-   * Out of the flow, so the cards stay on the table's centre line.
-   *
-   * These sat in the row as a sibling of the hole cards, so the moment a hand
-   * name appeared it took width and shoved the cards to the right of centre.
-   * It is the same fault as the bet pill resizing the pod and the pod sliding
-   * the board: anything conditional that occupies layout space moves whatever
-   * is next to it. Absolute means the label can come and go without the cards
-   * knowing about it. Pinned top to bottom so it stays vertically centred
-   * without needing to know how tall a card is.
-   */
-  /*
-   * The slot stretches, the label does not.
-   *
-   * Making the pill itself absolute and full height took it out of the flow,
-   * which was the point, but stretched its background into a tall blob down
-   * the side of the cards. Only this wrapper is full height, and it has no
-   * background of its own, so the label sits vertically centred at its own
-   * size and still costs the cards no width.
-   */
-  handChipSlot: { position: 'absolute', left: 0, top: 0, bottom: 0, justifyContent: 'center', zIndex: 2 },
-  muckedChip: { alignSelf: 'flex-start', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: radii.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, marginBottom: 6 },
-  muckedChipText: { fontFamily: fonts.medium, fontSize: 12, color: colors.onDarkSoft },
   friendsBanner: { marginHorizontal: spacing.lg, marginTop: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: radii.md, paddingVertical: 6, paddingHorizontal: spacing.md },
   friendsBannerText: { fontFamily: fonts.medium, fontSize: 11, color: colors.onDarkSoft, textAlign: 'center' },
   // Wider than it looks: every point here is taken off the felt twice over,
