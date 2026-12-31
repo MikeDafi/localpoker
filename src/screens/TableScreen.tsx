@@ -44,7 +44,7 @@ import { LiveStatsPanel } from '../components/LiveStatsPanel';
 import { EmoteBar, type Emote } from '../components/EmoteBar';
 import { FlyingChipStack } from '../components/FlyingChipStack';
 import { RunCountWheel } from '../components/RunCountWheel';
-import { colors, fonts, radii, shadows, spacing, type, numeric, motion, easings } from '../theme/theme';
+import { colors, feltRailHighlight, fonts, radii, shadows, spacing, type, numeric, motion, easings } from '../theme/theme';
 import { useHoldRepeat } from '../components/useHoldRepeat';
 import { useApp } from '../state/AppContext';
 import { sound } from '../services/sound';
@@ -4075,7 +4075,7 @@ export function TableScreen({ navigation, route }: Props) {
             motifColor={feltPalette.motifColor}
             {...(feltPalette.motifOpacity !== undefined ? { suitOpacity: feltPalette.motifOpacity } : {})}
           />
-          <View style={styles.railHighlight} pointerEvents="none" />
+          <LinearGradient colors={feltRailHighlight} style={styles.railHighlight} pointerEvents="none" />
           <View style={styles.feltInner} pointerEvents="none" />
           <View style={[styles.feltGlow, feltPalette.glow ? { backgroundColor: feltPalette.glow, opacity: 0.16 } : null]} pointerEvents="none" />
         </LinearGradient>
@@ -5417,7 +5417,7 @@ const styles = StyleSheet.create({
   tableArea: { marginTop: 0, marginHorizontal: 2, position: 'relative' },
   feltOval: { position: 'absolute', top: FELT_INSET, left: FELT_INSET, right: FELT_INSET, bottom: FELT_INSET, borderRadius: 200, borderWidth: FELT_RAIL, borderColor: colors.feltRail, overflow: 'hidden' },
   // top-lit sliver along the inside of the rail, the single light source
-  railHighlight: { position: 'absolute', top: 0, left: 0, right: 0, height: '38%', borderTopLeftRadius: 190, borderTopRightRadius: 190, backgroundColor: colors.feltRailEdge, opacity: 0.35 },
+  railHighlight: { position: 'absolute', top: 0, left: 0, right: 0, height: '38%', borderTopLeftRadius: 190, borderTopRightRadius: 190 },
   // inner shadow where the felt meets the rail, so the surface reads as recessed
   feltInner: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 190, borderWidth: 14, borderColor: colors.feltInnerShadow, opacity: 0.55 },
   feltGlow: { position: 'absolute', alignSelf: 'center', top: '18%', width: 300, height: 300, borderRadius: 150, backgroundColor: colors.feltLight, opacity: 0.22 },

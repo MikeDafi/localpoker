@@ -116,6 +116,17 @@ export const colors = {
 } as const;
 
 /** 4pt spacing grid. */
+/**
+ * The top-lit shading inside the rail, as gradient stops: the rail edge colour
+ * at 35% fading to nothing.
+ *
+ * This was a flat 35% fill over the top 38% of the felt. Its bottom edge was a
+ * straight line, so on a tall felt it ended just above the board and read as a
+ * grey film over the cloth, plainest on the bright store felts. Fading out
+ * keeps the light at the rail without drawing an edge anywhere.
+ */
+export const feltRailHighlight = ['rgba(44,56,51,0.35)', 'rgba(44,56,51,0)'] as const;
+
 export const spacing = {
   xs: 4,
   sm: 8,

@@ -5,7 +5,7 @@ import { DealtCard } from '../DealtCard';
 import { FeltSurface } from '../FeltSurface';
 import { FELT_PALETTES } from '../../game/cosmetics';
 import type { Suit } from '../../game/cardFace';
-import { colors, fonts, radii, shadows, spacing } from '../../theme/theme';
+import { colors, feltRailHighlight, fonts, radii, shadows, spacing } from '../../theme/theme';
 import type { StorePreviewProps } from './types';
 
 const BASE_TABLE_WIDTH = 390;
@@ -78,7 +78,8 @@ export function TablePreview({ item, width }: StorePreviewProps) {
             motifColor={palette.motifColor}
             {...(palette.motifOpacity !== undefined ? { suitOpacity: palette.motifOpacity } : {})}
           />
-          <View
+          <LinearGradient
+            colors={feltRailHighlight}
             style={[
               styles.railHighlight,
               {
@@ -162,8 +163,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: '38%',
-    backgroundColor: colors.feltRailEdge,
-    opacity: 0.35,
   },
   feltInner: {
     position: 'absolute',
