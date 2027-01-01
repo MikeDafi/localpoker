@@ -30,6 +30,52 @@ BACKUP="$(mktemp -t eas-json)"
 export GIT_CONFIG_COUNT=0
 export PATH="/opt/homebrew/bin:$PATH"
 
+# Xcode. From April 2027 App Store Connect refuses uploads not built with the
+# iOS 27 SDK, so default to Xcode 27.3, installed beside 26.x rather than over
+# it. Build 81 was the first built this way. Set DEVELOPER_DIR to override, for
+# example to rebuild an older release on /Applications/Xcode.app.
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode-27.3.0.app ]; then
+  export DEVELOPER_DIR=/Applications/Xcode-27.3.0.app/Contents/Developer
+fi
+xcode_version="$(xcodebuild -version 2>/dev/null | head -1 || true)"
+echo "Xcode: ${xcode_version:-unknown} (${DEVELOPER_DIR:-xcode-select default})"
+
+# macOS 27 needs the clang wrapper in front of Xcode's own; see
+# docs/store/EAS-SUBMIT.md. Only present on the machine that needs it.
+if [ -d "$HOME/.local/share/xcode-clang-wrap" ]; then
+  export PATH="$HOME/.local/share/xcode-clang-wrap:$PATH"
+fi
+
+# App Store Connect API key for signing. Anything already exported wins;
+# otherwise use the one key altool also reads from ~/.appstoreconnect. The key
+# id is in its filename and the issuer id sits beside it, so nothing
+# account-specific has to live in this repository.
+ASC_DIR="$HOME/.appstoreconnect"
+if [ -z "${EXPO_ASC_API_KEY_PATH:-}" ]; then
+  keys=("$ASC_DIR"/private_keys/AuthKey_*.p8)
+  if [ ${#keys[@]} -eq 1 ] && [ -f "${keys[0]}" ]; then
+    export EXPO_ASC_API_KEY_PATH="${keys[0]}"
+  fi
+fi
+if [ -z "${EXPO_ASC_KEY_ID:-}" ] && [ -n "${EXPO_ASC_API_KEY_PATH:-}" ]; then
+  key_file="$(basename "$EXPO_ASC_API_KEY_PATH" .p8)"
+  export EXPO_ASC_KEY_ID="${key_file#AuthKey_}"
+fi
+if [ -z "${EXPO_ASC_ISSUER_ID:-}" ] && [ -f "$ASC_DIR/issuer" ]; then
+  EXPO_ASC_ISSUER_ID="$(tr -d '[:space:]' < "$ASC_DIR/issuer")"
+  export EXPO_ASC_ISSUER_ID
+fi
+for var in EXPO_ASC_API_KEY_PATH EXPO_ASC_KEY_ID EXPO_ASC_ISSUER_ID; do
+  if [ -z "${!var:-}" ]; then
+    echo "error: $var is not set and could not be found under $ASC_DIR." >&2
+    exit 1
+  fi
+done
+export EXPO_APPLE_TEAM_ID="${EXPO_APPLE_TEAM_ID:-D7VUBSSP2F}"
+export EXPO_APPLE_TEAM_TYPE="${EXPO_APPLE_TEAM_TYPE:-INDIVIDUAL}"
+# Source maps are not uploaded from local builds.
+export SENTRY_DISABLE_AUTO_UPLOAD="${SENTRY_DISABLE_AUTO_UPLOAD:-true}"
+
 if [ ! -f .env ]; then
   echo "error: .env is missing. Copy .env.example and fill it in." >&2
   exit 1
@@ -114,4 +160,4 @@ npx eas-cli@latest build \
 
 echo
 echo "Built $OUTPUT"
-echo "Next: scripts/upload-ios-local.sh \"$OUTPUT\""
+echo "Next: xcrun altool --upload-app -f \"$OUTPUT\" -t ios --apiKey $EXPO_ASC_KEY_ID --apiIssuer \$(cat ~/.appstoreconnect/issuer)"

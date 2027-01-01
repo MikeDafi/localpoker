@@ -144,13 +144,17 @@ plutil -extract CFBundleVersion raw build/ipa-check/Payload/*.app/Info.plist
 ```
 
 ```bash
-export EXPO_ASC_API_KEY_PATH="$HOME/Downloads/AuthKey_YMUGSZ476Q.p8"
-export EXPO_ASC_KEY_ID=YMUGSZ476Q
-export EXPO_ASC_ISSUER_ID=92c03eb1-db75-47cf-a217-485ede98fb89
-export EXPO_APPLE_TEAM_ID=D7VUBSSP2F EXPO_APPLE_TEAM_TYPE=INDIVIDUAL
-
 ./scripts/build-ios-local.sh
 ```
+
+The script fills in its own environment. The API key comes from the single
+`~/.appstoreconnect/private_keys/AuthKey_<id>.p8` (the key id is read from the
+filename), and the issuer id from `~/.appstoreconnect/issuer`. It also puts the
+clang wrapper on `PATH` when `~/.local/share/xcode-clang-wrap` exists, and
+builds with `/Applications/Xcode-27.3.0.app` when that is installed, because
+from April 2027 Apple rejects uploads not built with the iOS 27 SDK. Anything
+you export yourself takes precedence, so `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`
+rebuilds on the older Xcode.
 
 **Use the script rather than calling `eas build --local` directly.** EAS
 archives the project through git, and `.env` is gitignored, so the build never
